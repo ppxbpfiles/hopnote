@@ -1,0 +1,11 @@
+build/
+dist/
+notes/
+projects/
+*.exe
+*.o
+*.ini
+*.db
+*.db-wal
+*.db-shm
+*.log

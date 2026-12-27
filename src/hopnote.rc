@@ -1,0 +1,39 @@
+#include <winver.h>
+#include "version_info.h"
+
+#ifndef HOPNOTE_VERSION
+#define HOPNOTE_VERSION "v0.1.0"
+#endif
+#ifndef HOPNOTE_BUILD_DATE
+#define HOPNOTE_BUILD_DATE "unknown"
+#endif
+#ifndef HOPNOTE_VER_NUM
+#define HOPNOTE_VER_NUM 0,1,0,0
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     HOPNOTE_VER_NUM
+PRODUCTVERSION  HOPNOTE_VER_NUM
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription",  "HopNote - Lightweight 2-Hop Local Card Note\0"
+            VALUE "FileVersion",      HOPNOTE_VERSION " (" HOPNOTE_BUILD_DATE ")\0"
+            VALUE "InternalName",     "hopnote\0"
+            VALUE "OriginalFilename", "hopnote.exe\0"
+            VALUE "ProductName",      "HopNote\0"
+            VALUE "ProductVersion",   HOPNOTE_VERSION " (" HOPNOTE_BUILD_DATE ")\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
