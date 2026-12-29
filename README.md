@@ -1,4 +1,8 @@
-# HopNote
+<p align="center">
+  <img src="assets/logo.png" alt="HopNote Logo" width="820">
+</p>
+
+# <img src="assets/icon.png" alt="" width="30" align="absmiddle"> HopNote
 
 Win32 ネイティブ（C / GDI）で動作する 2 ホップリンク対応の軽量ローカルカードメモ環境です。ブラウザや WebView を使わず、単体の実行ファイルで起動します。
 
