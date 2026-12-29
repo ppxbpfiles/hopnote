@@ -16,7 +16,21 @@ typedef struct CsHitList {
     int        cap;
 } CsHitList;
 
+enum CsThemeId {
+    CS_THEME_LIGHT      = 0,
+    CS_THEME_DARK       = 1,
+    CS_THEME_KAMI_CREAM = 2,
+    CS_THEME_KRAFT      = 3,
+    CS_THEME_MATCHA     = 4,
+    CS_THEME_SAKURA     = 5,
+    CS_THEME_SORA       = 6,
+    CS_THEME_CHOCO      = 7,
+    CS_THEME_CLASSIC98  = 8,
+    CS_THEME_COUNT      = 9
+};
+
 typedef struct CsTheme {
+    int      is_dark;
     COLORREF bg;
     COLORREF panel_bg;
     COLORREF card_bg;
@@ -35,10 +49,16 @@ typedef struct CsTheme {
     COLORREF hop1_badge_bg;
     COLORREF hop1_badge_fg;
     COLORREF border;
+    COLORREF pad_bg;
+    COLORREF pad_text;
+    COLORREF grid_line;     /* 0 = none, otherwise subtle desk grid / ruled line */
+    int      grid_step;     /* pixel spacing for desk grid (e.g. 24), 0 = none */
 } CsTheme;
 
 typedef struct CsRenderCtx {
+    int     theme_id;
     int     dark_mode;
+    int     bevel_style;
     CsTheme th;
     HFONT   f_title;
     HFONT   f_h1;
@@ -52,8 +72,10 @@ typedef struct CsRenderCtx {
     HFONT   f_code;
 } CsRenderCtx;
 
-void cs_render_init(CsRenderCtx *rc, int dark_mode);
+void cs_render_init(CsRenderCtx *rc, int theme_id);
+void cs_render_set_theme(CsRenderCtx *rc, int theme_id);
 void cs_render_set_dark(CsRenderCtx *rc, int dark_mode);
+const wchar_t *cs_theme_name(int theme_id);
 void cs_render_free(CsRenderCtx *rc);
 
 void cs_hit_clear(CsHitList *hl);
@@ -70,6 +92,19 @@ int cs_render_card_grid(
     const RECT *area,
     int scroll_y,
     int hover_idx,
+    CsHitList *hits);
+
+/* Draw compact title list view (alternative to card grid); returns total content height */
+int cs_render_title_list(
+    HDC hdc,
+    const CsRenderCtx *rc,
+    const CsStore *st,
+    const int *indices,
+    int count,
+    const RECT *area,
+    int scroll_y,
+    int hover_idx,
+    int sort_mode,
     CsHitList *hits);
 
 /* Draw Cosense-formatted page preview; returns total content height */
@@ -102,6 +137,15 @@ void cs_render_page_images(
     const CsRenderCtx *rc,
     const CsStore *st,
     const wchar_t *text,
+    const RECT *area,
+    CsHitList *hits);
+
+/* Draw slim bottom strip of non-image attachments in assets/<doc_name>/ */
+void cs_render_page_attachments(
+    HDC hdc,
+    const CsRenderCtx *rc,
+    const CsStore *st,
+    const wchar_t *doc_name,
     const RECT *area,
     CsHitList *hits);
 

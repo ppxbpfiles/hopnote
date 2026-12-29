@@ -131,11 +131,36 @@
                          (shell-quote-argument dir)
                          (shell-quote-argument dir))))))
 
+(defun hopnote-cheatsheet ()
+  "Display HopNote syntax & reminder cheatsheet in a side popup buffer."
+  (interactive)
+  (with-help-window "*HopNote Cheatsheet*"
+    (princ "HopNote 記法チートシート (q で閉じる)\n")
+    (princ "======================================\n\n")
+    (princ "■ リンク & 2ホップリンク\n")
+    (princ "  [ページ名]  /  [[ページ名]]  /  [[ページ名|表示名]]  /  #タグ\n\n")
+    (princ "■ 見出し・装飾\n")
+    (princ "  Markdown : # 大 / ## 中 / ### 小 / **太字** / *斜体* / ~~打消~~ / `コード`\n")
+    (princ "  Cosense  : [*** 大] / [** 中] / [* 太字] / [/ 斜体] / [- 打消] / [_ 下線]\n\n")
+    (princ "■ 箇条書き・引用・コード・画像\n")
+    (princ "  - 箇条書き / - [ ] チェック / 行頭スペース\n")
+    (princ "  > 引用 / ``` コードブロック / code:ファイル名\n")
+    (princ "  画像: ![alt](./_assets/img.png) / [./_assets/img.png]\n\n")
+    (princ "■ 予定・TODO (howm リマインダ)\n")
+    (princ "  [YYYY-MM-DD]! 締切  /  @ 予定  /  + TODO  /  - 覚書  /  ~ 保留  /  . 完了\n")
+    (princ "  >>> キーワード  (全文 Grep ジャンプ)\n\n")
+    (princ "■ hopnote-mode キー\n")
+    (princ "  C-c h f : リンク先へ移動 (なければ新規作成)\n")
+    (princ "  C-c h g : 全文 Grep (_hopnote.db FTS5)\n")
+    (princ "  C-c h l : ページ一覧から開く\n")
+    (princ "  C-c h ? : このチートシート\n")))
+
 (defvar hopnote-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "C-c h f") #'hopnote-follow-link)
     (define-key map (kbd "C-c h g") #'hopnote-grep)
     (define-key map (kbd "C-c h l") #'hopnote-list-pages)
+    (define-key map (kbd "C-c h ?") #'hopnote-cheatsheet)
     map)
   "Keymap for `hopnote-mode'.")
 

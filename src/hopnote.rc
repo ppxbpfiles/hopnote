@@ -1,6 +1,8 @@
 #include <winver.h>
 #include "version_info.h"
 
+101 ICON "src/hopnote.ico"
+
 #ifndef HOPNOTE_VERSION
 #define HOPNOTE_VERSION "v0.1.0"
 #endif

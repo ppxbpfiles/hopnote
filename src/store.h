@@ -20,6 +20,7 @@ typedef struct CsPage {
     wchar_t  thumb_rel[MAX_PATH];    /* First local image path e.g. "_assets/foo.png" if any */
     int64_t  created;                /* Unix timestamp (seconds) */
     int64_t  updated;                /* Unix timestamp (seconds) */
+    int64_t  last_accessed;          /* Unix timestamp (seconds), 0 if never opened */
     int      pinned;                 /* 1=pinned to top of card grid */
 
     /* Extracted outgoing links ([Link] and #tag) */
@@ -53,20 +54,28 @@ typedef struct CsStore {
     wchar_t  assets_dir[MAX_PATH * 2];
     wchar_t  meta_path[MAX_PATH * 2];
     int      default_ext;            /* CS_EXT_MD / CS_EXT_SB / CS_EXT_TXT */
+    int      is_vault;               /* 1=encrypted single-file _vault.hnv (no plaintext .md) */
+    uint8_t  vault_key[32];          /* In-memory AES-256 key (zeroed on close/switch) */
+    uint8_t  vault_salt[16];
+    uint32_t vault_iters;
     CsPage  *pages;
     int      count;
     int      cap;
 } CsStore;
 
 enum {
-    CS_SORT_UPDATED = 0,
-    CS_SORT_CREATED = 1,
-    CS_SORT_TITLE   = 2,
-    CS_SORT_LINKS   = 3
+    CS_SORT_UPDATED  = 0,
+    CS_SORT_CREATED  = 1,
+    CS_SORT_TITLE    = 2,
+    CS_SORT_LINKS    = 3,
+    CS_SORT_ACCESSED = 4
 };
 
 void cs_store_init(CsStore *st, const wchar_t *notes_dir);
 void cs_store_free(CsStore *st);
+void cs_store_clear_pages(CsStore *st);
+int  cs_store_append_memory_page(CsStore *st, const wchar_t *title, const wchar_t *body,
+                                 int64_t created, int64_t updated, int64_t last_accessed, int pinned);
 
 /* Reload all .txt files from notes_dir and rebuild link graph */
 int  cs_store_reload(CsStore *st);
@@ -82,6 +91,12 @@ int  cs_store_save_page(CsStore *st, int idx, const wchar_t *full_text);
 
 /* Toggle pin state and persist _meta.ini */
 void cs_store_toggle_pin(CsStore *st, int idx);
+
+/* Record page access timestamp and persist _meta.ini */
+void cs_store_record_access(CsStore *st, int idx);
+
+/* Get up to max_out page indices sorted by last_accessed descending (only last_accessed > 0) */
+int  cs_store_get_recent_accessed(const CsStore *st, int *out_indices, int max_out);
 
 /* Delete page file from disk and remove from index */
 int  cs_store_delete_page(CsStore *st, int idx);
@@ -123,9 +138,16 @@ typedef struct CsReminder {
 int  cs_store_collect_reminders(const CsStore *st, int include_done,
                                 CsReminder *out, int max_out);
 
-/* Save PNG/image bytes or copy image file into _assets/ and return relative token "./_assets/..." */
-int  cs_store_copy_asset_file(const CsStore *st, const wchar_t *src_path, wchar_t *out_rel, size_t out_cap);
-int  cs_store_save_dib_asset(const CsStore *st, HBITMAP hbm, wchar_t *out_rel, size_t out_cap);
+/* Save PNG/image bytes or copy image file into image/<doc_name>/ and return relative token "./image/<doc_name>/..." */
+int  cs_store_copy_asset_file(const CsStore *st, const wchar_t *doc_name, const wchar_t *src_path, wchar_t *out_rel, size_t out_cap);
+int  cs_store_save_dib_asset(const CsStore *st, const wchar_t *doc_name, HBITMAP hbm, wchar_t *out_rel, size_t out_cap);
+
+/* Non-image attachments stored under assets/<doc_name>/ */
+int  cs_store_copy_attachment(const CsStore *st, const wchar_t *doc_name, const wchar_t *src_path, wchar_t *out_full, size_t out_cap);
+int  cs_store_list_attachments(const CsStore *st, const wchar_t *doc_name, wchar_t out_names[][MAX_PATH], wchar_t out_paths[][MAX_PATH * 2], int max_out);
+
+/* Move page + its image/<doc_name>/ and assets/<doc_name>/ folders to another project directory */
+int  cs_store_move_page_to_project(CsStore *st, int idx, const wchar_t *dst_notes_dir);
 
 /* Cosense (Scrapbox) official Export JSON import & export */
 int  cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imported_count, int convert_to_md);

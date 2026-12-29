@@ -39,9 +39,17 @@ def get_base_dir() -> Path:
     if env:
         return Path(env).expanduser().resolve()
     here = Path(__file__).resolve().parent
-    if (here / "build" / "notes").is_dir() or (here / "build" / "hopnote.ini").is_file():
+    if (here / "build" / "projects").is_dir() or (here / "build" / "notes").is_dir() or (here / "build" / "hopnote.ini").is_file():
         return here / "build"
     return here
+
+
+def is_write_allowed(notes_dir: Path) -> bool:
+    allow_env = os.environ.get("HOPNOTE_WRITE_PROJECTS", "").strip()
+    if not allow_env:
+        return True
+    allowed = {x.strip().lower() for x in allow_env.split(",") if x.strip()}
+    return notes_dir.name.lower() in allowed
 
 
 def decode_text_auto(raw: bytes) -> str:
@@ -97,11 +105,13 @@ def list_projects(base_dir: Path) -> Tuple[List[Dict[str, str]], str]:
         seen.add(key)
         projects.append({"name": p.name or rp, "dir": rp})
 
-    add(base_dir / "notes")
     proj_root = base_dir / "projects"
+    add(proj_root / "draft")
+    if (base_dir / "notes").is_dir():
+        add(base_dir / "notes")
     if proj_root.is_dir():
         for child in sorted(proj_root.iterdir()):
-            if child.is_dir() and not child.name.startswith("."):
+            if child.is_dir() and not child.name.startswith(".") and not (child / "_vault.hnv").is_file():
                 add(child)
 
     try:
@@ -425,6 +435,8 @@ def tool_write_page(args: Dict[str, Any]) -> Dict[str, Any]:
     if not title or body is None:
         return {"error": "title and body are required"}
     notes_dir = resolve_project_dir(get_base_dir(), args.get("project"))
+    if not is_write_allowed(notes_dir):
+        return {"error": f"Write blocked for project '{notes_dir.name}' (HOPNOTE_WRITE_PROJECTS={os.environ.get('HOPNOTE_WRITE_PROJECTS', '')})"}
     notes_dir.mkdir(parents=True, exist_ok=True)
     pages = load_pages(notes_dir)
 
@@ -521,6 +533,8 @@ def tool_restore_revision(args: Dict[str, Any]) -> Dict[str, Any]:
     if rev_id is None:
         return {"error": "rev_id is required"}
     notes_dir = resolve_project_dir(get_base_dir(), args.get("project"))
+    if not is_write_allowed(notes_dir):
+        return {"error": f"Restore blocked for project '{notes_dir.name}' (HOPNOTE_WRITE_PROJECTS={os.environ.get('HOPNOTE_WRITE_PROJECTS', '')})"}
     conn = open_hopnote_db(notes_dir)
     if not conn:
         return {"error": "Could not open _hopnote.db"}

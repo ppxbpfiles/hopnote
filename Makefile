@@ -9,9 +9,9 @@ RES_OBJ := build/hopnote_res.o
 CFLAGS := -O2 -Wall -Wextra -Wno-cast-function-type -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0601 -municode -Ibuild -I$(SQLITE_DIR)
 SQLITE_CFLAGS := -O2 -w -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_DEFAULT_MEMSTATUS=0
 LDFLAGS := -mwindows -static-libgcc
-LIBS := -lgdi32 -luser32 -lcomdlg32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwindowscodecs -lmsimg32
+LIBS := -lgdi32 -luser32 -lcomdlg32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwindowscodecs -lmsimg32 -lbcrypt
 
-SRCS := src/main.c src/store.c src/render.c src/db_cache.c src/susie_img.c src/ext_search.c
+SRCS := src/main.c src/store.c src/render.c src/db_cache.c src/susie_img.c src/ext_search.c src/vault.c
 SQLITE_OBJ := build/sqlite3.o
 TARGET := build/hopnote.exe
 
@@ -28,13 +28,13 @@ $(VER_HDR): FORCE | build
 	@printf '#define HOPNOTE_VERSION "%s"\n#define HOPNOTE_BUILD_DATE "%s"\n#define HOPNOTE_VER_NUM %s\n' \
 		'$(VERSION)' '$(BUILD_DATE)' '$(VER_CSV)' > $@
 
-$(RES_OBJ): src/hopnote.rc $(VER_HDR) | build
+$(RES_OBJ): src/hopnote.rc src/hopnote.ico $(VER_HDR) | build
 	$(WINDRES64) -Ibuild $< -O coff -o $@
 
 $(SQLITE_OBJ): $(SQLITE_DIR)/sqlite3.c $(SQLITE_DIR)/sqlite3.h | build
 	$(CC64) $(SQLITE_CFLAGS) -c $< -o $@
 
-$(TARGET): $(SRCS) $(VER_HDR) $(RES_OBJ) $(SQLITE_OBJ) src/store.h src/render.h src/db_cache.h src/susie_img.h src/ext_search.h | build
+$(TARGET): $(SRCS) $(VER_HDR) $(RES_OBJ) $(SQLITE_OBJ) src/store.h src/render.h src/db_cache.h src/susie_img.h src/ext_search.h src/vault.h | build
 	$(CC64) $(CFLAGS) $(LDFLAGS) -o $@ $(SRCS) $(RES_OBJ) $(SQLITE_OBJ) $(LIBS)
 	x86_64-w64-mingw32-strip --strip-unneeded $@
 

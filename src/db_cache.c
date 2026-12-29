@@ -680,3 +680,86 @@ int db_cache_backup_file(DbCache *db, const wchar_t *dest_db_path)
     sqlite3_close(dst);
     return ok;
 }
+
+int db_cache_open_file_ro(DbCache *db, const wchar_t *db_file_path)
+{
+    sqlite3 *sq = NULL;
+    char *path_u8;
+    int rc;
+
+    if (!db || !db_file_path || !db_file_path[0]) return 0;
+    memset(db, 0, sizeof(*db));
+    wcsncpy(db->db_path, db_file_path, MAX_PATH * 2 - 1);
+    db->db_path[MAX_PATH * 2 - 1] = L'\0';
+
+    path_u8 = db_wide_to_utf8(db->db_path, NULL);
+    if (!path_u8) return 0;
+    rc = sqlite3_open_v2(path_u8, &sq, SQLITE_OPEN_READONLY, NULL);
+    free(path_u8);
+    if (rc != SQLITE_OK || !sq) {
+        if (sq) sqlite3_close(sq);
+        return 0;
+    }
+    db->handle = sq;
+    sqlite3_busy_timeout(sq, 2000);
+    return 1;
+}
+
+int db_cache_list_pages(DbCache *db, DbRevItem *out, int max_out)
+{
+    sqlite3 *sq;
+    sqlite3_stmt *stmt = NULL;
+    int cnt = 0;
+
+    if (!db || !db->handle || !out || max_out <= 0) return 0;
+    sq = (sqlite3 *)db->handle;
+
+    if (sqlite3_prepare_v2(sq,
+            "SELECT rowid, updated, filename, title, deleted, substr(body, 1, 140) "
+            "FROM pages ORDER BY updated DESC LIMIT ?;", -1, &stmt, NULL) != SQLITE_OK)
+        return 0;
+    sqlite3_bind_int(stmt, 1, max_out);
+
+    while (cnt < max_out && sqlite3_step(stmt) == SQLITE_ROW) {
+        DbRevItem *it = &out[cnt++];
+        const char *fn = (const char *)sqlite3_column_text(stmt, 2);
+        const char *ti = (const char *)sqlite3_column_text(stmt, 3);
+        int del = sqlite3_column_int(stmt, 4);
+        const char *sn = (const char *)sqlite3_column_text(stmt, 5);
+        size_t i;
+        memset(it, 0, sizeof(*it));
+        it->id = sqlite3_column_int64(stmt, 0);
+        it->saved_at = sqlite3_column_int64(stmt, 1);
+        db_utf8_to_wbuf(fn, it->filename, MAX_PATH);
+        db_utf8_to_wbuf(ti, it->title, CS_MAX_TITLE);
+        wcscpy(it->reason, del ? L"deleted" : L"active");
+        db_utf8_to_wbuf(sn, it->snippet, 120);
+        for (i = 0; it->snippet[i]; i++) {
+            if (it->snippet[i] == L'\r' || it->snippet[i] == L'\n') it->snippet[i] = L' ';
+        }
+    }
+    sqlite3_finalize(stmt);
+    return cnt;
+}
+
+wchar_t *db_cache_load_page_body(DbCache *db, int64_t rowid, wchar_t *out_title, size_t title_cap)
+{
+    sqlite3 *sq;
+    sqlite3_stmt *stmt = NULL;
+    wchar_t *body = NULL;
+
+    if (!db || !db->handle) return NULL;
+    sq = (sqlite3 *)db->handle;
+    if (sqlite3_prepare_v2(sq, "SELECT title, body FROM pages WHERE rowid=?;", -1, &stmt, NULL) != SQLITE_OK)
+        return NULL;
+    sqlite3_bind_int64(stmt, 1, rowid);
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char *ti = (const char *)sqlite3_column_text(stmt, 0);
+        const char *bo = (const char *)sqlite3_column_text(stmt, 1);
+        int blen = sqlite3_column_bytes(stmt, 1);
+        if (out_title && title_cap > 0) db_utf8_to_wbuf(ti, out_title, title_cap);
+        body = db_utf8_to_wide(bo, blen);
+    }
+    sqlite3_finalize(stmt);
+    return body;
+}

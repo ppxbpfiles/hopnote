@@ -21,7 +21,14 @@ typedef struct DbRevItem {
 
 /* Open or create <notes_dir>\_hopnote.db with WAL + FTS5 trigram index + revisions table */
 int  db_cache_open(DbCache *db, const wchar_t *notes_dir);
+/* Open an arbitrary external .db backup file (read-only) */
+int  db_cache_open_file_ro(DbCache *db, const wchar_t *db_file_path);
 void db_cache_close(DbCache *db);
+
+/* List pages from pages table (id = rowid, reason = "active" or "deleted") */
+int  db_cache_list_pages(DbCache *db, DbRevItem *out, int max_out);
+/* Load full UTF-16 body for a page rowid from pages table */
+wchar_t *db_cache_load_page_body(DbCache *db, int64_t rowid, wchar_t *out_title, size_t title_cap);
 
 /* Incrementally sync CsStore pages into SQLite cache & FTS5 index (marks missing files deleted=1) */
 void db_cache_sync_store(DbCache *db, const CsStore *st);

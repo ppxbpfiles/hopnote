@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <time.h>
 
 /* -------------------------------------------------------------------------
  * Small HBITMAP image cache for inline images & card thumbnails (via WIC)
@@ -136,9 +137,29 @@ static const ImgSlot *load_cached_image(const wchar_t *full_path)
 /* -------------------------------------------------------------------------
  * Theme & Fonts
  * ------------------------------------------------------------------------- */
-static void apply_theme(CsTheme *th, int dark)
+const wchar_t *cs_theme_name(int theme_id)
 {
-    if (dark) {
+    static const wchar_t *names[CS_THEME_COUNT] = {
+        L"\u30E9\u30A4\u30C8 (\u6A19\u6E96)",
+        L"\u30C0\u30FC\u30AF (\u6DF1\u591C)",
+        L"\u7D19\u30AF\u30EA\u30FC\u30E0 (\u308F\u3089\u534A\u7D19)",
+        L"\u30AF\u30E9\u30D5\u30C8\u7D19 (\u30B3\u30EB\u30AF)",
+        L"\u62B9\u8336\u30CE\u30FC\u30C8 (\u548C\u7D19)",
+        L"\u3055\u304F\u3089\u4FBF\u7B8B",
+        L"\u305D\u3089\u8272\u65B9\u773C\u30CE\u30FC\u30C8",
+        L"\u30D3\u30BF\u30FC\u30C1\u30E7\u30B3 (\u591C\u30AB\u30D5\u30A7)",
+        L"\u30AF\u30E9\u30B7\u30C3\u30AF98 (\u30EC\u30C8\u30ED\u7070)"
+    };
+    if (theme_id < 0 || theme_id >= CS_THEME_COUNT) theme_id = CS_THEME_LIGHT;
+    return names[theme_id];
+}
+
+static void apply_theme(CsTheme *th, int theme_id)
+{
+    memset(th, 0, sizeof(*th));
+    switch (theme_id) {
+    case CS_THEME_DARK:
+        th->is_dark       = 1;
         th->bg            = RGB(24, 26, 32);
         th->panel_bg      = RGB(30, 33, 41);
         th->card_bg       = RGB(38, 42, 52);
@@ -157,7 +178,176 @@ static void apply_theme(CsTheme *th, int dark)
         th->hop1_badge_bg = RGB(44, 110, 80);
         th->hop1_badge_fg = RGB(225, 250, 236);
         th->border        = RGB(58, 64, 78);
-    } else {
+        th->pad_bg        = RGB(44, 42, 34);
+        th->pad_text      = RGB(238, 234, 218);
+        break;
+    case CS_THEME_KAMI_CREAM:
+        th->is_dark       = 0;
+        th->bg            = RGB(241, 233, 213);
+        th->panel_bg      = RGB(247, 241, 225);
+        th->card_bg       = RGB(253, 249, 238);
+        th->card_hover    = RGB(255, 252, 244);
+        th->card_border   = RGB(214, 201, 174);
+        th->card_pin_bar  = RGB(212, 118, 64);
+        th->text          = RGB(64, 52, 38);
+        th->text_dim      = RGB(132, 118, 98);
+        th->link          = RGB(176, 84, 40);
+        th->link_missing  = RGB(196, 98, 92);
+        th->code_bg       = RGB(236, 228, 208);
+        th->code_text     = RGB(74, 58, 42);
+        th->quote_bar     = RGB(194, 172, 136);
+        th->hub_badge_bg  = RGB(244, 220, 192);
+        th->hub_badge_fg  = RGB(138, 68, 28);
+        th->hop1_badge_bg = RGB(224, 236, 204);
+        th->hop1_badge_fg = RGB(62, 102, 46);
+        th->border        = RGB(210, 196, 168);
+        th->pad_bg        = RGB(255, 249, 216);
+        th->pad_text      = RGB(58, 46, 32);
+        th->grid_line     = RGB(230, 221, 198);
+        th->grid_step     = 26;
+        break;
+    case CS_THEME_KRAFT:
+        th->is_dark       = 0;
+        th->bg            = RGB(219, 196, 162);
+        th->panel_bg      = RGB(232, 214, 186);
+        th->card_bg       = RGB(247, 237, 218);
+        th->card_hover    = RGB(252, 245, 232);
+        th->card_border   = RGB(184, 156, 118);
+        th->card_pin_bar  = RGB(186, 82, 54);
+        th->text          = RGB(58, 42, 28);
+        th->text_dim      = RGB(118, 96, 72);
+        th->link          = RGB(148, 68, 32);
+        th->link_missing  = RGB(184, 78, 72);
+        th->code_bg       = RGB(232, 218, 194);
+        th->code_text     = RGB(66, 48, 32);
+        th->quote_bar     = RGB(172, 138, 96);
+        th->hub_badge_bg  = RGB(238, 206, 168);
+        th->hub_badge_fg  = RGB(122, 56, 24);
+        th->hop1_badge_bg = RGB(212, 226, 186);
+        th->hop1_badge_fg = RGB(58, 94, 42);
+        th->border        = RGB(180, 154, 118);
+        th->pad_bg        = RGB(250, 238, 204);
+        th->pad_text      = RGB(54, 38, 24);
+        break;
+    case CS_THEME_MATCHA:
+        th->is_dark       = 0;
+        th->bg            = RGB(226, 237, 224);
+        th->panel_bg      = RGB(236, 244, 234);
+        th->card_bg       = RGB(248, 252, 246);
+        th->card_hover    = RGB(238, 248, 236);
+        th->card_border   = RGB(188, 210, 186);
+        th->card_pin_bar  = RGB(92, 158, 86);
+        th->text          = RGB(38, 56, 42);
+        th->text_dim      = RGB(102, 126, 106);
+        th->link          = RGB(46, 126, 72);
+        th->link_missing  = RGB(188, 92, 78);
+        th->code_bg       = RGB(232, 242, 228);
+        th->code_text     = RGB(44, 68, 48);
+        th->quote_bar     = RGB(144, 182, 142);
+        th->hub_badge_bg  = RGB(212, 236, 208);
+        th->hub_badge_fg  = RGB(38, 102, 56);
+        th->hop1_badge_bg = RGB(236, 238, 198);
+        th->hop1_badge_fg = RGB(96, 104, 36);
+        th->border        = RGB(186, 206, 184);
+        th->pad_bg        = RGB(242, 250, 234);
+        th->pad_text      = RGB(36, 54, 40);
+        break;
+    case CS_THEME_SAKURA:
+        th->is_dark       = 0;
+        th->bg            = RGB(246, 230, 235);
+        th->panel_bg      = RGB(251, 240, 244);
+        th->card_bg       = RGB(255, 250, 252);
+        th->card_hover    = RGB(255, 242, 246);
+        th->card_border   = RGB(228, 198, 208);
+        th->card_pin_bar  = RGB(222, 108, 142);
+        th->text          = RGB(70, 44, 54);
+        th->text_dim      = RGB(142, 108, 120);
+        th->link          = RGB(192, 68, 112);
+        th->link_missing  = RGB(196, 108, 76);
+        th->code_bg       = RGB(246, 234, 238);
+        th->code_text     = RGB(82, 50, 62);
+        th->quote_bar     = RGB(216, 162, 180);
+        th->hub_badge_bg  = RGB(248, 214, 226);
+        th->hub_badge_fg  = RGB(154, 48, 86);
+        th->hop1_badge_bg = RGB(224, 240, 224);
+        th->hop1_badge_fg = RGB(52, 112, 66);
+        th->border        = RGB(224, 194, 204);
+        th->pad_bg        = RGB(255, 244, 248);
+        th->pad_text      = RGB(68, 42, 52);
+        break;
+    case CS_THEME_SORA:
+        th->is_dark       = 0;
+        th->bg            = RGB(225, 238, 249);
+        th->panel_bg      = RGB(236, 245, 253);
+        th->card_bg       = RGB(249, 253, 255);
+        th->card_hover    = RGB(236, 247, 255);
+        th->card_border   = RGB(182, 208, 230);
+        th->card_pin_bar  = RGB(58, 152, 224);
+        th->text          = RGB(34, 52, 72);
+        th->text_dim      = RGB(102, 124, 146);
+        th->link          = RGB(24, 112, 198);
+        th->link_missing  = RGB(204, 92, 82);
+        th->code_bg       = RGB(232, 242, 250);
+        th->code_text     = RGB(36, 62, 88);
+        th->quote_bar     = RGB(132, 178, 216);
+        th->hub_badge_bg  = RGB(206, 232, 252);
+        th->hub_badge_fg  = RGB(24, 88, 156);
+        th->hop1_badge_bg = RGB(208, 242, 232);
+        th->hop1_badge_fg = RGB(26, 112, 88);
+        th->border        = RGB(180, 206, 228);
+        th->pad_bg        = RGB(240, 249, 255);
+        th->pad_text      = RGB(32, 50, 70);
+        th->grid_line     = RGB(206, 226, 244);
+        th->grid_step     = 22;
+        break;
+    case CS_THEME_CHOCO:
+        th->is_dark       = 1;
+        th->bg            = RGB(34, 26, 23);
+        th->panel_bg      = RGB(42, 33, 29);
+        th->card_bg       = RGB(52, 41, 36);
+        th->card_hover    = RGB(66, 52, 45);
+        th->card_border   = RGB(86, 68, 58);
+        th->card_pin_bar  = RGB(224, 154, 78);
+        th->text          = RGB(238, 226, 212);
+        th->text_dim      = RGB(172, 152, 134);
+        th->link          = RGB(242, 178, 102);
+        th->link_missing  = RGB(226, 124, 108);
+        th->code_bg       = RGB(28, 21, 18);
+        th->code_text     = RGB(228, 208, 180);
+        th->quote_bar     = RGB(142, 106, 78);
+        th->hub_badge_bg  = RGB(96, 66, 44);
+        th->hub_badge_fg  = RGB(252, 228, 198);
+        th->hop1_badge_bg = RGB(62, 92, 68);
+        th->hop1_badge_fg = RGB(220, 244, 222);
+        th->border        = RGB(80, 63, 54);
+        th->pad_bg        = RGB(58, 46, 38);
+        th->pad_text      = RGB(242, 230, 212);
+        break;
+    case CS_THEME_CLASSIC98:
+        th->is_dark       = 0;
+        th->bg            = RGB(196, 196, 192);
+        th->panel_bg      = RGB(212, 208, 200);
+        th->card_bg       = RGB(255, 255, 255);
+        th->card_hover    = RGB(242, 246, 255);
+        th->card_border   = RGB(128, 128, 128);
+        th->card_pin_bar  = RGB(0, 128, 128);
+        th->text          = RGB(0, 0, 0);
+        th->text_dim      = RGB(96, 96, 96);
+        th->link          = RGB(0, 0, 160);
+        th->link_missing  = RGB(168, 32, 32);
+        th->code_bg       = RGB(236, 234, 228);
+        th->code_text     = RGB(0, 0, 0);
+        th->quote_bar     = RGB(128, 128, 128);
+        th->hub_badge_bg  = RGB(0, 0, 128);
+        th->hub_badge_fg  = RGB(255, 255, 255);
+        th->hop1_badge_bg = RGB(0, 128, 128);
+        th->hop1_badge_fg = RGB(255, 255, 255);
+        th->border        = RGB(128, 128, 128);
+        th->pad_bg        = RGB(255, 255, 204);
+        th->pad_text      = RGB(0, 0, 0);
+        break;
+    default: /* CS_THEME_LIGHT */
+        th->is_dark       = 0;
         th->bg            = RGB(242, 244, 247);
         th->panel_bg      = RGB(248, 249, 251);
         th->card_bg       = RGB(255, 255, 255);
@@ -176,6 +366,9 @@ static void apply_theme(CsTheme *th, int dark)
         th->hop1_badge_bg = RGB(212, 242, 224);
         th->hop1_badge_fg = RGB(28, 104, 62);
         th->border        = RGB(212, 218, 226);
+        th->pad_bg        = RGB(255, 252, 232);
+        th->pad_text      = RGB(40, 36, 24);
+        break;
     }
 }
 
@@ -187,13 +380,15 @@ static HFONT make_font(const wchar_t *face, int h, int weight, int italic, int u
                        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
 }
 
-void cs_render_init(CsRenderCtx *rc, int dark_mode)
+void cs_render_init(CsRenderCtx *rc, int theme_id)
 {
     const wchar_t *ui = L"Meiryo UI";
     const wchar_t *mono = L"Consolas";
     memset(rc, 0, sizeof(*rc));
-    rc->dark_mode = dark_mode ? 1 : 0;
-    apply_theme(&rc->th, rc->dark_mode);
+    if (theme_id < 0 || theme_id >= CS_THEME_COUNT) theme_id = CS_THEME_LIGHT;
+    rc->theme_id = theme_id;
+    apply_theme(&rc->th, theme_id);
+    rc->dark_mode = rc->th.is_dark;
     rc->f_title  = make_font(ui, 22, FW_BOLD,   0, 0, 0);
     rc->f_h1     = make_font(ui, 19, FW_BOLD,   0, 0, 0);
     rc->f_h2     = make_font(ui, 16, FW_BOLD,   0, 0, 0);
@@ -206,10 +401,17 @@ void cs_render_init(CsRenderCtx *rc, int dark_mode)
     rc->f_code   = make_font(mono, 13, FW_NORMAL, 0, 0, 0);
 }
 
+void cs_render_set_theme(CsRenderCtx *rc, int theme_id)
+{
+    if (theme_id < 0 || theme_id >= CS_THEME_COUNT) theme_id = CS_THEME_LIGHT;
+    rc->theme_id = theme_id;
+    apply_theme(&rc->th, theme_id);
+    rc->dark_mode = rc->th.is_dark;
+}
+
 void cs_render_set_dark(CsRenderCtx *rc, int dark_mode)
 {
-    rc->dark_mode = dark_mode ? 1 : 0;
-    apply_theme(&rc->th, rc->dark_mode);
+    cs_render_set_theme(rc, dark_mode ? CS_THEME_DARK : CS_THEME_LIGHT);
 }
 
 void cs_render_free(CsRenderCtx *rc)
@@ -276,23 +478,111 @@ int cs_hit_test(const CsHitList *hl, int x, int y)
     return -1;
 }
 
-static void draw_card_box(HDC hdc, const CsTheme *th, const RECT *r, int hovered, int pinned)
+static COLORREF blend_rgb(COLORREF c1, COLORREF c2, int num, int den)
 {
-    HBRUSH br = CreateSolidBrush(hovered ? th->card_hover : th->card_bg);
-    HPEN pen = CreatePen(PS_SOLID, 1, hovered ? th->link : th->card_border);
-    HGDIOBJ ob = SelectObject(hdc, br);
-    HGDIOBJ op = SelectObject(hdc, pen);
-    RoundRect(hdc, r->left, r->top, r->right, r->bottom, 6, 6);
-    SelectObject(hdc, ob);
-    SelectObject(hdc, op);
-    DeleteObject(br);
-    DeleteObject(pen);
+    int r = (GetRValue(c1) * (den - num) + GetRValue(c2) * num) / den;
+    int g = (GetGValue(c1) * (den - num) + GetGValue(c2) * num) / den;
+    int b = (GetBValue(c1) * (den - num) + GetBValue(c2) * num) / den;
+    return RGB(r, g, b);
+}
 
-    if (pinned) {
-        RECT bar = { r->left + 2, r->top + 1, r->right - 2, r->top + 5 };
-        HBRUSH pbr = CreateSolidBrush(th->card_pin_bar);
-        FillRect(hdc, &bar, pbr);
-        DeleteObject(pbr);
+static void draw_card_box(HDC hdc, const CsRenderCtx *rc, const RECT *r, int hovered, int pinned)
+{
+    const CsTheme *th = &rc->th;
+    RECT cr = *r;
+
+    if (rc->bevel_style) {
+        COLORREF hi  = th->is_dark ? blend_rgb(th->card_bg, RGB(255, 255, 255), 35, 100) : RGB(255, 255, 255);
+        COLORREF lo1 = th->is_dark ? RGB(10, 10, 14) : blend_rgb(th->card_border, RGB(0, 0, 0), 42, 100);
+        COLORREF lo2 = th->is_dark ? blend_rgb(th->card_bg, RGB(0, 0, 0), 45, 100) : th->card_border;
+        HBRUSH br = CreateSolidBrush(hovered ? th->card_hover : th->card_bg);
+        HPEN p_hi  = CreatePen(PS_SOLID, 1, hi);
+        HPEN p_lo1 = CreatePen(PS_SOLID, 1, hovered ? th->link : lo1);
+        HPEN p_lo2 = CreatePen(PS_SOLID, 1, lo2);
+        HGDIOBJ op;
+
+        FillRect(hdc, &cr, br);
+        DeleteObject(br);
+
+        /* Outer raised 3D bevel */
+        op = SelectObject(hdc, p_hi);
+        MoveToEx(hdc, cr.left, cr.bottom - 1, NULL);
+        LineTo(hdc, cr.left, cr.top);
+        LineTo(hdc, cr.right - 1, cr.top);
+
+        SelectObject(hdc, p_lo1);
+        MoveToEx(hdc, cr.right - 1, cr.top, NULL);
+        LineTo(hdc, cr.right - 1, cr.bottom - 1);
+        LineTo(hdc, cr.left - 1, cr.bottom - 1);
+
+        /* Inner bevel */
+        SelectObject(hdc, p_lo2);
+        MoveToEx(hdc, cr.right - 2, cr.top + 1, NULL);
+        LineTo(hdc, cr.right - 2, cr.bottom - 2);
+        LineTo(hdc, cr.left, cr.bottom - 2);
+
+        SelectObject(hdc, op);
+        DeleteObject(p_hi);
+        DeleteObject(p_lo1);
+        DeleteObject(p_lo2);
+
+        if (pinned) {
+            RECT bar = { cr.left + 2, cr.top + 2, cr.right - 2, cr.top + 6 };
+            HBRUSH pbr = CreateSolidBrush(th->card_pin_bar);
+            FillRect(hdc, &bar, pbr);
+            DeleteObject(pbr);
+        }
+        return;
+    }
+
+    {
+        COLORREF sh1 = blend_rgb(th->bg, th->is_dark ? RGB(0, 0, 0) : RGB(40, 48, 64), th->is_dark ? 45 : 14, 100);
+        COLORREF sh2 = blend_rgb(th->bg, th->is_dark ? RGB(0, 0, 0) : RGB(40, 48, 64), th->is_dark ? 25 : 7, 100);
+        HBRUSH br_s2 = CreateSolidBrush(sh2);
+        HBRUSH br_s1 = CreateSolidBrush(sh1);
+        HPEN pen_s2 = CreatePen(PS_SOLID, 1, sh2);
+        HPEN pen_s1 = CreatePen(PS_SOLID, 1, sh1);
+        HBRUSH br = CreateSolidBrush(hovered ? th->card_hover : th->card_bg);
+        HPEN pen = CreatePen(PS_SOLID, hovered ? 2 : 1, hovered ? th->link : th->card_border);
+        HGDIOBJ ob, op;
+
+        if (hovered) {
+            OffsetRect(&cr, 0, -1);
+        }
+
+        /* Soft 2-step drop shadow */
+        ob = SelectObject(hdc, br_s2);
+        op = SelectObject(hdc, pen_s2);
+        RoundRect(hdc, cr.left + 2, cr.top + (hovered ? 4 : 3), cr.right + 3, cr.bottom + (hovered ? 5 : 4), 10, 10);
+        SelectObject(hdc, br_s1);
+        SelectObject(hdc, pen_s1);
+        RoundRect(hdc, cr.left + 1, cr.top + (hovered ? 2 : 2), cr.right + 2, cr.bottom + (hovered ? 3 : 2), 10, 10);
+
+        /* Main card surface */
+        SelectObject(hdc, br);
+        SelectObject(hdc, pen);
+        RoundRect(hdc, cr.left, cr.top, cr.right, cr.bottom, 10, 10);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(br_s2);
+        DeleteObject(br_s1);
+        DeleteObject(pen_s2);
+        DeleteObject(pen_s1);
+        DeleteObject(br);
+        DeleteObject(pen);
+
+        if (pinned) {
+            RECT bar = { cr.left + 6, cr.top + 1, cr.right - 6, cr.top + 5 };
+            HBRUSH pbr = CreateSolidBrush(th->card_pin_bar);
+            HPEN ppen = CreatePen(PS_SOLID, 1, th->card_pin_bar);
+            ob = SelectObject(hdc, pbr);
+            op = SelectObject(hdc, ppen);
+            RoundRect(hdc, bar.left, bar.top, bar.right, bar.bottom, 3, 3);
+            SelectObject(hdc, ob);
+            SelectObject(hdc, op);
+            DeleteObject(pbr);
+            DeleteObject(ppen);
+        }
     }
 }
 
@@ -446,6 +736,27 @@ int cs_render_card_grid(
     FillRect(hdc, area, bg_br);
     DeleteObject(bg_br);
 
+    if (th->grid_step > 0 && th->grid_line != 0) {
+        HPEN gp = CreatePen(PS_SOLID, 1, th->grid_line);
+        HGDIOBJ op = SelectObject(hdc, gp);
+        int gx, gy;
+        int off_y = scroll_y % th->grid_step;
+        for (gy = area->top - off_y; gy < area->bottom; gy += th->grid_step) {
+            if (gy >= area->top) {
+                MoveToEx(hdc, area->left, gy, NULL);
+                LineTo(hdc, area->right, gy);
+            }
+        }
+        if (rc->theme_id == CS_THEME_SORA) {
+            for (gx = area->left; gx < area->right; gx += th->grid_step) {
+                MoveToEx(hdc, gx, area->top, NULL);
+                LineTo(hdc, gx, area->bottom);
+            }
+        }
+        SelectObject(hdc, op);
+        DeleteObject(gp);
+    }
+
     if (cw < card_w + pad * 2) card_w = cw - pad * 2;
     if (card_w < 120) card_w = 120;
     cols = (cw - pad * 2 + gap) / (card_w + gap);
@@ -474,16 +785,29 @@ int cs_render_card_grid(
         const CsPage *p = &st->pages[indices[i]];
 
         if (cr.bottom >= area->top && cr.top <= area->bottom) {
-            RECT tr = { cr.left + 10, cr.top + 10, cr.right - 10, cr.top + 48 };
-            RECT sr = { cr.left + 10, cr.top + 52, cr.right - 10, cr.bottom - 22 };
-            RECT fr = { cr.left + 10, cr.bottom - 20, cr.right - 10, cr.bottom - 6 };
-            wchar_t meta[64];
+            int hov = (indices[i] == hover_idx);
+            int dy = hov ? -1 : 0;
+            RECT tr = { cr.left + 12, cr.top + 11 + dy, cr.right - 12, cr.top + 48 + dy };
+            RECT sr = { cr.left + 12, cr.top + 55 + dy, cr.right - 12, cr.bottom - 26 + dy };
+            RECT fr = { cr.left + 12, cr.bottom - 23 + dy, cr.right - 12, cr.bottom - 7 + dy };
+            int lcnt = p->link_cnt + p->backlink_cnt;
+            wchar_t meta[64], dbuf[32];
 
-            draw_card_box(hdc, th, &cr, (indices[i] == hover_idx), p->pinned);
+            draw_card_box(hdc, rc, &cr, hov, p->pinned);
 
             SelectObject(hdc, rc->f_bold);
-            SetTextColor(hdc, th->text);
+            SetTextColor(hdc, hov ? th->link : th->text);
             DrawTextW(hdc, p->title, -1, &tr, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS);
+
+            /* Subtle header divider line */
+            {
+                HPEN dp = CreatePen(PS_SOLID, 1, blend_rgb(th->card_bg, th->card_border, 45, 100));
+                HGDIOBJ op = SelectObject(hdc, dp);
+                MoveToEx(hdc, cr.left + 12, cr.top + 50 + dy, NULL);
+                LineTo(hdc, cr.right - 12, cr.top + 50 + dy);
+                SelectObject(hdc, op);
+                DeleteObject(dp);
+            }
 
             if (p->thumb_rel[0]) {
                 wchar_t full[MAX_PATH * 2];
@@ -511,11 +835,41 @@ int cs_render_card_grid(
                 draw_card_rendered_body(hdc, rc, st, p, &sr);
             }
 
+            /* Footer: left date, right pill link badge */
             SelectObject(hdc, rc->f_small);
-            SetTextColor(hdc, th->text_dim);
-            _snwprintf(meta, 63, L"%ls%d links", p->pinned ? L"\u2605 " : L"", p->link_cnt + p->backlink_cnt);
+            {
+                time_t tt = (time_t)p->updated;
+                struct tm *tmv = localtime(&tt);
+                if (tmv) {
+                    _snwprintf(dbuf, 31, L"%ls%02d/%02d", p->pinned ? L"\u2605 " : L"",
+                               tmv->tm_mon + 1, tmv->tm_mday);
+                    dbuf[31] = L'\0';
+                    SetTextColor(hdc, p->pinned ? th->card_pin_bar : th->text_dim);
+                    DrawTextW(hdc, dbuf, -1, &fr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                }
+            }
+            _snwprintf(meta, 63, L"%d links", lcnt);
             meta[63] = L'\0';
-            DrawTextW(hdc, meta, -1, &fr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            if (lcnt > 0) {
+                SIZE sz = { 0, 0 };
+                RECT br;
+                HBRUSH bbr = CreateSolidBrush(th->hub_badge_bg);
+                HPEN bpn = CreatePen(PS_SOLID, 1, th->hub_badge_bg);
+                HGDIOBJ ob = SelectObject(hdc, bbr);
+                HGDIOBJ op = SelectObject(hdc, bpn);
+                GetTextExtentPoint32W(hdc, meta, (int)wcslen(meta), &sz);
+                SetRect(&br, fr.right - sz.cx - 12, fr.top, fr.right, fr.bottom);
+                RoundRect(hdc, br.left, br.top, br.right, br.bottom, 8, 8);
+                SelectObject(hdc, ob);
+                SelectObject(hdc, op);
+                DeleteObject(bbr);
+                DeleteObject(bpn);
+                SetTextColor(hdc, th->hub_badge_fg);
+                DrawTextW(hdc, meta, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                SetTextColor(hdc, th->text_dim);
+                DrawTextW(hdc, meta, -1, &fr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            }
 
             hit_add(hits, &cr, 0, indices[i], p->title);
         }
@@ -525,6 +879,173 @@ int cs_render_card_grid(
         int rows = (count + cols - 1) / cols;
         return pad * 2 + rows * (card_h + gap);
     }
+}
+
+/* -------------------------------------------------------------------------
+ * 1b. Compact Title List View (Home alternative to Card Grid)
+ * ------------------------------------------------------------------------- */
+int cs_render_title_list(
+    HDC hdc,
+    const CsRenderCtx *rc,
+    const CsStore *st,
+    const int *indices,
+    int count,
+    const RECT *area,
+    int scroll_y,
+    int hover_idx,
+    int sort_mode,
+    CsHitList *hits)
+{
+    const CsTheme *th = &rc->th;
+    int cw = area->right - area->left;
+    int hdr_h = 26;
+    int row_h = 28;
+    int date_w = 114;
+    int link_w = 54;
+    int title_w;
+    int i;
+    HBRUSH bg_br = CreateSolidBrush(th->bg);
+    HBRUSH hdr_br = CreateSolidBrush(th->panel_bg);
+    HBRUSH row_br = CreateSolidBrush(th->card_bg);
+    HBRUSH hov_br = CreateSolidBrush(th->card_hover);
+    HPEN sep_pen = CreatePen(PS_SOLID, 1, th->border);
+    HGDIOBJ old_p;
+
+    cs_hit_clear(hits);
+    FillRect(hdc, area, bg_br);
+    DeleteObject(bg_br);
+    SetBkMode(hdc, TRANSPARENT);
+
+    title_w = (cw - date_w - link_w - 32) * 38 / 100;
+    if (title_w < 140) title_w = 140;
+    if (title_w > 340) title_w = 340;
+
+    /* Sticky header row */
+    {
+        RECT hr = { area->left, area->top, area->right, area->top + hdr_h };
+        RECT c1 = { area->left + 12, hr.top, area->left + 12 + title_w, hr.bottom };
+        RECT c2 = { c1.right + 10, hr.top, area->right - date_w - link_w - 16, hr.bottom };
+        RECT c3 = { area->right - date_w - link_w - 10, hr.top, area->right - date_w - 10, hr.bottom };
+        RECT c4 = { area->right - date_w - 6, hr.top, area->right - 10, hr.bottom };
+        const wchar_t *date_hdr = (sort_mode == CS_SORT_ACCESSED) ? L"\u6700\u7D42\u95B2\u89A7"
+                                : (sort_mode == CS_SORT_CREATED)  ? L"\u4F5C\u6210\u65E5\u6642"
+                                                                  : L"\u66F4\u65B0\u65E5\u6642";
+        FillRect(hdc, &hr, hdr_br);
+        old_p = SelectObject(hdc, sep_pen);
+        MoveToEx(hdc, area->left, hr.bottom - 1, NULL);
+        LineTo(hdc, area->right, hr.bottom - 1);
+        SelectObject(hdc, old_p);
+
+        SelectObject(hdc, rc->f_small);
+        SetTextColor(hdc, th->text_dim);
+        DrawTextW(hdc, L"\u30BF\u30A4\u30C8\u30EB", -1, &c1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        if (c2.right > c2.left + 40)
+            DrawTextW(hdc, L"\u629C\u7C8B", -1, &c2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, L"\u30EA\u30F3\u30AF", -1, &c3, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, date_hdr, -1, &c4, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    if (count == 0) {
+        RECT er = { area->left, area->top + hdr_h, area->right, area->bottom };
+        SelectObject(hdc, rc->f_body);
+        SetTextColor(hdc, th->text_dim);
+        DrawTextW(hdc, L"\u30DA\u30FC\u30B8\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u4E0A\u90E8\u306E\u300C+ \u65B0\u898F\u300D\u307E\u305F\u306F Ctrl+N \u3067\u4F5C\u6210\u3067\u304D\u307E\u3059\u3002",
+                  -1, &er, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DeleteObject(hdr_br);
+        DeleteObject(row_br);
+        DeleteObject(hov_br);
+        DeleteObject(sep_pen);
+        return area->bottom - area->top;
+    }
+
+    {
+        int sav = SaveDC(hdc);
+        IntersectClipRect(hdc, area->left, area->top + hdr_h, area->right, area->bottom);
+        for (i = 0; i < count; i++) {
+            int y = area->top + hdr_h + i * row_h - scroll_y;
+            RECT rr = { area->left, y, area->right, y + row_h };
+            const CsPage *p = &st->pages[indices[i]];
+            if (rr.bottom < area->top + hdr_h) continue;
+            if (rr.top > area->bottom) break;
+
+            if (indices[i] == hover_idx) {
+                FillRect(hdc, &rr, hov_br);
+            } else if ((i & 1) == 0) {
+                FillRect(hdc, &rr, row_br);
+            }
+
+            if (p->pinned) {
+                RECT bar = { area->left, rr.top + 2, area->left + 4, rr.bottom - 2 };
+                HBRUSH pbr = CreateSolidBrush(th->card_pin_bar);
+                FillRect(hdc, &bar, pbr);
+                DeleteObject(pbr);
+            }
+
+            old_p = SelectObject(hdc, sep_pen);
+            MoveToEx(hdc, area->left, rr.bottom - 1, NULL);
+            LineTo(hdc, area->right, rr.bottom - 1);
+            SelectObject(hdc, old_p);
+
+            {
+                RECT c1 = { area->left + 12, rr.top, area->left + 12 + title_w, rr.bottom };
+                RECT c2 = { c1.right + 10, rr.top, area->right - date_w - link_w - 16, rr.bottom };
+                RECT c3 = { area->right - date_w - link_w - 10, rr.top, area->right - date_w - 10, rr.bottom };
+                RECT c4 = { area->right - date_w - 6, rr.top, area->right - 10, rr.bottom };
+                wchar_t tbuf[CS_MAX_TITLE + 8];
+                wchar_t lbuf[32], dbuf[32];
+                int64_t ts = (sort_mode == CS_SORT_ACCESSED && p->last_accessed > 0) ? p->last_accessed
+                           : (sort_mode == CS_SORT_CREATED) ? p->created
+                                                            : p->updated;
+                time_t tt = (time_t)ts;
+                struct tm *tmv = localtime(&tt);
+
+                if (p->pinned) {
+                    _snwprintf(tbuf, CS_MAX_TITLE + 7, L"\u2605 %ls", p->title);
+                } else {
+                    wcsncpy(tbuf, p->title, CS_MAX_TITLE + 7);
+                }
+                tbuf[CS_MAX_TITLE + 7] = L'\0';
+
+                SelectObject(hdc, rc->f_bold);
+                SetTextColor(hdc, indices[i] == hover_idx ? th->link : th->text);
+                DrawTextW(hdc, tbuf, -1, &c1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                if (c2.right > c2.left + 40 && p->snippet[0]) {
+                    SelectObject(hdc, rc->f_small);
+                    SetTextColor(hdc, th->text_dim);
+                    DrawTextW(hdc, p->snippet, -1, &c2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
+
+                SelectObject(hdc, rc->f_small);
+                SetTextColor(hdc, (p->link_cnt + p->backlink_cnt > 0) ? th->link : th->text_dim);
+                _snwprintf(lbuf, 31, L"%d", p->link_cnt + p->backlink_cnt);
+                lbuf[31] = L'\0';
+                DrawTextW(hdc, lbuf, -1, &c3, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+                SetTextColor(hdc, th->text_dim);
+                if (sort_mode == CS_SORT_ACCESSED && p->last_accessed <= 0) {
+                    wcscpy(dbuf, L"-");
+                } else if (tmv) {
+                    _snwprintf(dbuf, 31, L"%04d-%02d-%02d %02d:%02d",
+                               tmv->tm_year + 1900, tmv->tm_mon + 1, tmv->tm_mday,
+                               tmv->tm_hour, tmv->tm_min);
+                    dbuf[31] = L'\0';
+                } else {
+                    dbuf[0] = L'\0';
+                }
+                DrawTextW(hdc, dbuf, -1, &c4, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            }
+
+            hit_add(hits, &rr, 0, indices[i], p->title);
+        }
+        RestoreDC(hdc, sav);
+    }
+
+    DeleteObject(hdr_br);
+    DeleteObject(row_br);
+    DeleteObject(hov_br);
+    DeleteObject(sep_pen);
+    return hdr_h + count * row_h + 12;
 }
 
 /* -------------------------------------------------------------------------
@@ -890,6 +1411,27 @@ int cs_render_preview(
     cs_hit_clear(hits);
     FillRect(hdc, area, bg_br);
     DeleteObject(bg_br);
+
+    if (th->grid_step > 0 && th->grid_line != 0) {
+        HPEN gp = CreatePen(PS_SOLID, 1, th->grid_line);
+        HGDIOBJ op = SelectObject(hdc, gp);
+        int gx, gy;
+        int off_y = scroll_y % th->grid_step;
+        for (gy = area->top - off_y; gy < area->bottom; gy += th->grid_step) {
+            if (gy >= area->top) {
+                MoveToEx(hdc, area->left, gy, NULL);
+                LineTo(hdc, area->right, gy);
+            }
+        }
+        if (rc->theme_id == CS_THEME_SORA) {
+            for (gx = area->left; gx < area->right; gx += th->grid_step) {
+                MoveToEx(hdc, gx, area->top, NULL);
+                LineTo(hdc, gx, area->bottom);
+            }
+        }
+        SelectObject(hdc, op);
+        DeleteObject(gp);
+    }
     SetBkMode(hdc, TRANSPARENT);
 
     while (*s) {
@@ -1069,6 +1611,27 @@ int cs_render_hops(
     FillRect(hdc, area, bg_br);
     DeleteObject(bg_br);
 
+    if (th->grid_step > 0 && th->grid_line != 0) {
+        HPEN gp = CreatePen(PS_SOLID, 1, th->grid_line);
+        HGDIOBJ op = SelectObject(hdc, gp);
+        int gx, gy;
+        int off_y = scroll_y % th->grid_step;
+        for (gy = area->top - off_y; gy < area->bottom; gy += th->grid_step) {
+            if (gy >= area->top) {
+                MoveToEx(hdc, area->left, gy, NULL);
+                LineTo(hdc, area->right, gy);
+            }
+        }
+        if (rc->theme_id == CS_THEME_SORA) {
+            for (gx = area->left; gx < area->right; gx += th->grid_step) {
+                MoveToEx(hdc, gx, area->top, NULL);
+                LineTo(hdc, gx, area->bottom);
+            }
+        }
+        SelectObject(hdc, op);
+        DeleteObject(gp);
+    }
+
     /* Top separator line */
     {
         HPEN pen = CreatePen(PS_SOLID, 1, th->border);
@@ -1085,7 +1648,7 @@ int cs_render_hops(
         RECT er = *area;
         SelectObject(hdc, rc->f_small);
         SetTextColor(hdc, th->text_dim);
-        DrawTextW(hdc, L"\u95A2\u9023\u30DA\u30FC\u30B8\uFF081-hop / 2-hop \u30EA\u30F3\u30AF\uFF09\u306F\u307E\u3060\u3042\u308A\u307E\u305B\u3093\u3002 [[\u30EA\u30F3\u30AF]] \u3067\u306F\u306A\u304F [\u30EA\u30F3\u30AF] \u3084 #\u30BF\u30B0 \u3067\u7E4B\u304C\u308A\u307E\u3059\u3002",
+        DrawTextW(hdc, L"\u95A2\u9023\u30DA\u30FC\u30B8\uFF081-hop / 2-hop \u30EA\u30F3\u30AF\uFF09\u306F\u307E\u3060\u3042\u308A\u307E\u305B\u3093\u3002[[\u30EA\u30F3\u30AF]] / [\u30EA\u30F3\u30AF] / #\u30BF\u30B0 \u3067\u7E4B\u304C\u308A\u307E\u3059\u3002",
                   -1, &er, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         return area->bottom - area->top;
     }
@@ -1144,7 +1707,7 @@ int cs_render_hops(
             if (cr.bottom >= area->top && cr.top <= area->bottom) {
                 RECT tr = { cr.left + 8, cr.top + 6, cr.right - 8, cr.top + 38 };
                 RECT sr = { cr.left + 8, cr.top + 40, cr.right - 8, cr.bottom - 6 };
-                draw_card_box(hdc, th, &cr, (hover_hit == hit_idx), p->pinned);
+                draw_card_box(hdc, rc, &cr, (hover_hit == hit_idx), p->pinned);
                 SelectObject(hdc, rc->f_bold);
                 SetTextColor(hdc, th->text);
                 DrawTextW(hdc, p->title, -1, &tr, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS);
@@ -1304,4 +1867,71 @@ void cs_render_page_images(
             }
         }
     }
+}
+
+void cs_render_page_attachments(
+    HDC hdc,
+    const CsRenderCtx *rc,
+    const CsStore *st,
+    const wchar_t *doc_name,
+    const RECT *area,
+    CsHitList *hits)
+{
+    const CsTheme *th = &rc->th;
+    wchar_t names[24][MAX_PATH];
+    wchar_t paths[24][MAX_PATH * 2];
+    int cnt, i;
+    int x = area->left + 10;
+    int y = area->top + 4;
+    int chip_h = (area->bottom - area->top) - 8;
+    HBRUSH bg_br = CreateSolidBrush(th->panel_bg);
+    HBRUSH chip_br = CreateSolidBrush(th->card_bg);
+    HPEN sep = CreatePen(PS_SOLID, 1, th->border);
+    HGDIOBJ op, ob;
+
+    cs_hit_clear(hits);
+    FillRect(hdc, area, bg_br);
+    DeleteObject(bg_br);
+
+    op = SelectObject(hdc, sep);
+    MoveToEx(hdc, area->left, area->top, NULL);
+    LineTo(hdc, area->right, area->top);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SelectObject(hdc, rc->f_small);
+    SetTextColor(hdc, th->text_dim);
+    {
+        RECT lr = { x, y, x + 46, y + chip_h };
+        DrawTextW(hdc, L"\u6DFB\u4ED8:", -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        x += 42;
+    }
+
+    cnt = cs_store_list_attachments(st, doc_name, names, paths, 24);
+    ob = SelectObject(hdc, chip_br);
+    for (i = 0; i < cnt && x < area->right - 30; i++) {
+        wchar_t lbl[MAX_PATH + 8];
+        SIZE sz = { 0, 0 };
+        int cw;
+        RECT cr;
+        _snwprintf(lbl, MAX_PATH + 7, L"[%ls]", names[i]);
+        lbl[MAX_PATH + 7] = L'\0';
+        GetTextExtentPoint32W(hdc, lbl, (int)wcslen(lbl), &sz);
+        cw = sz.cx + 14;
+        if (cw > 220) cw = 220;
+        if (x + cw > area->right - 8) break;
+        SetRect(&cr, x, y, x + cw, y + chip_h);
+        RoundRect(hdc, cr.left, cr.top, cr.right, cr.bottom, 6, 6);
+        SetTextColor(hdc, th->link);
+        {
+            RECT tr = { cr.left + 7, cr.top, cr.right - 7, cr.bottom };
+            DrawTextW(hdc, lbl, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+        hit_add(hits, &cr, 2, i, paths[i]);
+        x += cw + 6;
+    }
+
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    DeleteObject(chip_br);
+    DeleteObject(sep);
 }

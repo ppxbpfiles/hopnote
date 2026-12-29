@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include "store.h"
+#include "vault.h"
 #include "susie_img.h"
 #include <wincodec.h>
 #include <stdio.h>
@@ -186,7 +187,8 @@ static int is_image_token(const wchar_t *tok)
 {
     size_t len = wcslen(tok);
     if (len < 5) return 0;
-    if (_wcsnicmp(tok, L"./_assets/", 10) == 0 || _wcsnicmp(tok, L"_assets/", 8) == 0)
+    if (_wcsnicmp(tok, L"./image/", 8) == 0 || _wcsnicmp(tok, L"image/", 6) == 0 ||
+        _wcsnicmp(tok, L"./_assets/", 10) == 0 || _wcsnicmp(tok, L"_assets/", 8) == 0)
         return 1;
     if (len >= 4) {
         const wchar_t *ext = wcsrchr(tok, L'.');
@@ -468,6 +470,17 @@ static void save_pins_meta(const CsStore *st)
             }
         }
     }
+    fprintf(fp, "\r\n[accessed]\r\n");
+    for (i = 0; i < st->count; i++) {
+        if (st->pages[i].last_accessed > 0) {
+            int len = 0;
+            char *u8 = wide_to_utf8(st->pages[i].title, &len);
+            if (u8) {
+                fprintf(fp, "%s=%lld\r\n", u8, (long long)st->pages[i].last_accessed);
+                free(u8);
+            }
+        }
+    }
     fclose(fp);
 }
 
@@ -475,18 +488,34 @@ static void load_pins_meta(CsStore *st)
 {
     FILE *fp = _wfopen(st->meta_path, L"rb");
     char line[1024];
+    int sec = 0; /* 0=pinned, 1=accessed */
     if (!fp) return;
     while (fgets(line, sizeof(line), fp)) {
-        char *eq = strchr(line, '=');
-        if (!eq) continue;
-        *eq = '\0';
-        if (line[0] == '[' || line[0] == '\0') continue;
+        size_t l = strlen(line);
+        while (l > 0 && (line[l - 1] == '\r' || line[l - 1] == '\n'))
+            line[--l] = '\0';
+        if (line[0] == '[') {
+            if (_stricmp(line, "[accessed]") == 0) sec = 1;
+            else if (_stricmp(line, "[pinned]") == 0) sec = 0;
+            continue;
+        }
         {
-            wchar_t *wtitle = utf8_to_wide(line, (int)strlen(line));
-            if (wtitle) {
-                int idx = cs_store_find(st, wtitle);
-                if (idx >= 0) st->pages[idx].pinned = 1;
-                free(wtitle);
+            char *eq = strchr(line, '=');
+            if (!eq || eq == line) continue;
+            *eq = '\0';
+            {
+                wchar_t *wtitle = utf8_to_wide(line, (int)strlen(line));
+                if (wtitle) {
+                    int idx = cs_store_find(st, wtitle);
+                    if (idx >= 0) {
+                        if (sec == 0) {
+                            st->pages[idx].pinned = 1;
+                        } else if (sec == 1) {
+                            st->pages[idx].last_accessed = _strtoi64(eq + 1, NULL, 10);
+                        }
+                    }
+                    free(wtitle);
+                }
             }
         }
     }
@@ -504,25 +533,37 @@ void cs_store_init(CsStore *st, const wchar_t *notes_dir)
         st->notes_dir[--len] = L'\0';
 
     CreateDirectoryW(st->notes_dir, NULL);
-    _snwprintf(st->assets_dir, MAX_PATH * 2 - 1, L"%ls\\_assets", st->notes_dir);
+    _snwprintf(st->assets_dir, MAX_PATH * 2 - 1, L"%ls\\image", st->notes_dir);
     st->assets_dir[MAX_PATH * 2 - 1] = L'\0';
-    CreateDirectoryW(st->assets_dir, NULL);
 
     _snwprintf(st->meta_path, MAX_PATH * 2 - 1, L"%ls\\_meta.ini", st->notes_dir);
     st->meta_path[MAX_PATH * 2 - 1] = L'\0';
 }
 
-void cs_store_free(CsStore *st)
+void cs_store_clear_pages(CsStore *st)
 {
     int i;
+    if (!st) return;
     for (i = 0; i < st->count; i++) {
-        free(st->pages[i].body);
+        if (st->pages[i].body) {
+            if (st->is_vault)
+                SecureZeroMemory(st->pages[i].body, (st->pages[i].body_len + 1) * sizeof(wchar_t));
+            free(st->pages[i].body);
+        }
         page_free_links(&st->pages[i]);
     }
+    st->count = 0;
+}
+
+void cs_store_free(CsStore *st)
+{
+    cs_store_clear_pages(st);
     free(st->pages);
     st->pages = NULL;
-    st->count = 0;
     st->cap = 0;
+    SecureZeroMemory(st->vault_key, sizeof(st->vault_key));
+    SecureZeroMemory(st->vault_salt, sizeof(st->vault_salt));
+    st->is_vault = 0;
 }
 
 static int ensure_page_cap(CsStore *st)
@@ -579,16 +620,42 @@ void cs_store_rebuild_backlinks(CsStore *st)
     }
 }
 
+static void make_unique_filename(const CsStore *st, const wchar_t *title, int exclude_idx, const wchar_t *ext, wchar_t *out, size_t cap);
+
+int cs_store_append_memory_page(CsStore *st, const wchar_t *title, const wchar_t *body,
+                                int64_t created, int64_t updated, int64_t last_accessed, int pinned)
+{
+    CsPage *p;
+    int idx;
+    if (!st || !ensure_page_cap(st)) return -1;
+    idx = st->count++;
+    p = &st->pages[idx];
+    memset(p, 0, sizeof(*p));
+    normalize_crlf(body ? body : L"", &p->body, &p->body_len);
+    page_parse_content(p);
+    if (title && title[0] && _wcsicmp(p->title, L"Untitled") == 0) {
+        wcsncpy(p->title, title, CS_MAX_TITLE - 1);
+        p->title[CS_MAX_TITLE - 1] = L'\0';
+    }
+    make_unique_filename(st, p->title, idx, ext_str_from_mode(st->default_ext), p->filename, MAX_PATH);
+    p->created = created;
+    p->updated = updated;
+    p->last_accessed = last_accessed;
+    p->pinned = pinned ? 1 : 0;
+    return idx;
+}
+
 int cs_store_reload(CsStore *st)
 {
     static const wchar_t *exts[4] = { L"*.md", L"*.sb", L"*.scb", L"*.txt" };
-    int ei, i;
+    int ei;
 
-    for (i = 0; i < st->count; i++) {
-        free(st->pages[i].body);
-        page_free_links(&st->pages[i]);
+    if (st->is_vault) {
+        hn_vault_reload(st);
+        return st->count;
     }
-    st->count = 0;
+
+    cs_store_clear_pages(st);
 
     for (ei = 0; ei < 4; ei++) {
         wchar_t pat[MAX_PATH * 2];
@@ -734,7 +801,8 @@ int cs_store_create_or_open(CsStore *st, const wchar_t *title, const wchar_t *in
     make_unique_filename(st, p->title, idx, ext_str_from_mode(st->default_ext), p->filename, MAX_PATH);
     p->created = now;
     p->updated = now;
-    write_page_file(st, p);
+    if (st->is_vault) hn_vault_save(st);
+    else write_page_file(st, p);
     cs_store_rebuild_backlinks(st);
     return idx;
 }
@@ -771,6 +839,13 @@ int cs_store_save_page(CsStore *st, int idx, const wchar_t *full_text)
     p->updated = (int64_t)time(NULL);
     page_parse_content(p);
 
+    if (st->is_vault) {
+        make_unique_filename(st, p->title, idx, ext_str_from_mode(st->default_ext), p->filename, MAX_PATH);
+        hn_vault_save(st);
+        cs_store_rebuild_backlinks(st);
+        return 1;
+    }
+
     {
         const wchar_t *oext = wcsrchr(old_filename, L'.');
         const wchar_t *keep_ext = (oext && (_wcsicmp(oext, L".md") == 0 || _wcsicmp(oext, L".sb") == 0 ||
@@ -790,7 +865,7 @@ int cs_store_save_page(CsStore *st, int idx, const wchar_t *full_text)
     }
 
     write_page_file(st, p);
-    if (p->pinned && _wcsicmp(old_title, p->title) != 0)
+    if ((p->pinned || p->last_accessed > 0) && _wcsicmp(old_title, p->title) != 0)
         save_pins_meta(st);
     cs_store_rebuild_backlinks(st);
     return 1;
@@ -800,7 +875,48 @@ void cs_store_toggle_pin(CsStore *st, int idx)
 {
     if (idx < 0 || idx >= st->count) return;
     st->pages[idx].pinned = !st->pages[idx].pinned;
-    save_pins_meta(st);
+    if (st->is_vault) hn_vault_save(st);
+    else save_pins_meta(st);
+}
+
+void cs_store_record_access(CsStore *st, int idx)
+{
+    if (!st || idx < 0 || idx >= st->count) return;
+    st->pages[idx].last_accessed = (int64_t)time(NULL);
+    if (st->is_vault) hn_vault_save(st);
+    else save_pins_meta(st);
+}
+
+static const CsStore *g_recent_st = NULL;
+static int cmp_recent_idx(const void *a, const void *b)
+{
+    int ia = *(const int *)a;
+    int ib = *(const int *)b;
+    int64_t ta = g_recent_st->pages[ia].last_accessed;
+    int64_t tb = g_recent_st->pages[ib].last_accessed;
+    if (ta != tb) return (tb > ta) ? 1 : -1;
+    return _wcsicmp(g_recent_st->pages[ia].title, g_recent_st->pages[ib].title);
+}
+
+int cs_store_get_recent_accessed(const CsStore *st, int *out_indices, int max_out)
+{
+    int *tmp;
+    int i, cnt = 0;
+    if (!st || !out_indices || max_out <= 0 || st->count <= 0) return 0;
+    tmp = (int *)malloc((size_t)st->count * sizeof(int));
+    if (!tmp) return 0;
+    for (i = 0; i < st->count; i++) {
+        if (st->pages[i].last_accessed > 0)
+            tmp[cnt++] = i;
+    }
+    if (cnt > 1) {
+        g_recent_st = st;
+        qsort(tmp, (size_t)cnt, sizeof(int), cmp_recent_idx);
+    }
+    if (cnt > max_out) cnt = max_out;
+    for (i = 0; i < cnt; i++) out_indices[i] = tmp[i];
+    free(tmp);
+    return cnt;
 }
 
 int cs_store_delete_page(CsStore *st, int idx)
@@ -809,19 +925,26 @@ int cs_store_delete_page(CsStore *st, int idx)
     int was_pinned;
     if (idx < 0 || idx >= st->count) return 0;
 
-    _snwprintf(full, MAX_PATH * 2 - 1, L"%ls\\%ls", st->notes_dir, st->pages[idx].filename);
-    full[MAX_PATH * 2 - 1] = L'\0';
-    DeleteFileW(full);
+    if (!st->is_vault) {
+        _snwprintf(full, MAX_PATH * 2 - 1, L"%ls\\%ls", st->notes_dir, st->pages[idx].filename);
+        full[MAX_PATH * 2 - 1] = L'\0';
+        DeleteFileW(full);
+    }
 
     was_pinned = st->pages[idx].pinned;
-    free(st->pages[idx].body);
+    if (st->pages[idx].body) {
+        if (st->is_vault)
+            SecureZeroMemory(st->pages[idx].body, (st->pages[idx].body_len + 1) * sizeof(wchar_t));
+        free(st->pages[idx].body);
+    }
     page_free_links(&st->pages[idx]);
 
     if (idx < st->count - 1) {
         memmove(&st->pages[idx], &st->pages[idx + 1], (size_t)(st->count - 1 - idx) * sizeof(CsPage));
     }
     st->count--;
-    if (was_pinned) save_pins_meta(st);
+    if (st->is_vault) hn_vault_save(st);
+    else if (was_pinned) save_pins_meta(st);
     cs_store_rebuild_backlinks(st);
     return 1;
 }
@@ -1016,6 +1139,12 @@ static int cmp_page_idx(const void *a, const void *b)
         if (la != lb) return lb - la;
         break;
     }
+    case CS_SORT_ACCESSED:
+        if (pa->last_accessed != pb->last_accessed)
+            return (pb->last_accessed > pa->last_accessed) ? 1 : -1;
+        if (pa->updated != pb->updated)
+            return (pb->updated > pa->updated) ? 1 : -1;
+        break;
     case CS_SORT_UPDATED:
     default:
         if (pa->updated != pb->updated)
@@ -1070,11 +1199,43 @@ int cs_store_query(const CsStore *st, const wchar_t *query, int sort_mode, int *
 /* -------------------------------------------------------------------------
  * Assets (image copy & clipboard HBITMAP -> PNG via WIC)
  * ------------------------------------------------------------------------- */
-int cs_store_copy_asset_file(const CsStore *st, const wchar_t *src_path, wchar_t *out_rel, size_t out_cap)
+static void doc_name_to_subdir(const wchar_t *doc_name, wchar_t *out, size_t cap)
+{
+    size_t i = 0, o = 0;
+    const wchar_t *base, *dot;
+    size_t slen;
+    out[0] = L'\0';
+    if (!doc_name || !doc_name[0] || cap < 2) return;
+    base = wcsrchr(doc_name, L'\\');
+    if (base) doc_name = base + 1;
+    base = wcsrchr(doc_name, L'/');
+    if (base) doc_name = base + 1;
+
+    slen = wcslen(doc_name);
+    dot = wcsrchr(doc_name, L'.');
+    if (dot && dot > doc_name &&
+        (_wcsicmp(dot, L".md") == 0 || _wcsicmp(dot, L".sb") == 0 ||
+         _wcsicmp(dot, L".scb") == 0 || _wcsicmp(dot, L".txt") == 0)) {
+        slen = (size_t)(dot - doc_name);
+    }
+    for (i = 0; i < slen && o + 1 < cap; i++) {
+        wchar_t c = doc_name[i];
+        if (c < 0x20 || c == L'\\' || c == L'/' || c == L':' || c == L'*' ||
+            c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') {
+            out[o++] = L'_';
+        } else {
+            out[o++] = c;
+        }
+    }
+    while (o > 0 && (out[o - 1] == L' ' || out[o - 1] == L'.')) o--;
+    out[o] = L'\0';
+}
+
+int cs_store_copy_asset_file(const CsStore *st, const wchar_t *doc_name, const wchar_t *src_path, wchar_t *out_rel, size_t out_cap)
 {
     const wchar_t *ext = wcsrchr(src_path, L'.');
     SYSTEMTIME stime;
-    wchar_t fname[128], dst[MAX_PATH * 2];
+    wchar_t sub[MAX_PATH], dir[MAX_PATH * 2], fname[128], dst[MAX_PATH * 2];
     static unsigned int seq = 0;
 
     if (!ext) ext = L".png";
@@ -1085,18 +1246,31 @@ int cs_store_copy_asset_file(const CsStore *st, const wchar_t *src_path, wchar_t
                stime.wHour, stime.wMinute, stime.wSecond, seq, ext);
     fname[127] = L'\0';
 
-    _snwprintf(dst, MAX_PATH * 2 - 1, L"%ls\\%ls", st->assets_dir, fname);
-    dst[MAX_PATH * 2 - 1] = L'\0';
+    CreateDirectoryW(st->assets_dir, NULL);
+    doc_name_to_subdir(doc_name, sub, MAX_PATH);
+    if (sub[0]) {
+        _snwprintf(dir, MAX_PATH * 2 - 1, L"%ls\\%ls", st->assets_dir, sub);
+        dir[MAX_PATH * 2 - 1] = L'\0';
+        CreateDirectoryW(dir, NULL);
+        _snwprintf(dst, MAX_PATH * 2 - 1, L"%ls\\%ls", dir, fname);
+        dst[MAX_PATH * 2 - 1] = L'\0';
+    } else {
+        _snwprintf(dst, MAX_PATH * 2 - 1, L"%ls\\%ls", st->assets_dir, fname);
+        dst[MAX_PATH * 2 - 1] = L'\0';
+    }
 
     if (!CopyFileW(src_path, dst, FALSE))
         return 0;
 
-    _snwprintf(out_rel, out_cap - 1, L"./_assets/%ls", fname);
+    if (sub[0])
+        _snwprintf(out_rel, out_cap - 1, L"./image/%ls/%ls", sub, fname);
+    else
+        _snwprintf(out_rel, out_cap - 1, L"./image/%ls", fname);
     out_rel[out_cap - 1] = L'\0';
     return 1;
 }
 
-int cs_store_save_dib_asset(const CsStore *st, HBITMAP hbm, wchar_t *out_rel, size_t out_cap)
+int cs_store_save_dib_asset(const CsStore *st, const wchar_t *doc_name, HBITMAP hbm, wchar_t *out_rel, size_t out_cap)
 {
     IWICImagingFactory *fac = NULL;
     IWICBitmap *wbmp = NULL;
@@ -1104,7 +1278,7 @@ int cs_store_save_dib_asset(const CsStore *st, HBITMAP hbm, wchar_t *out_rel, si
     IWICBitmapEncoder *enc = NULL;
     IWICBitmapFrameEncode *frame = NULL;
     SYSTEMTIME stime;
-    wchar_t fname[128], dst[MAX_PATH * 2];
+    wchar_t sub[MAX_PATH], dir[MAX_PATH * 2], fname[128], dst[MAX_PATH * 2];
     static unsigned int seq = 0;
     int ok = 0;
 
@@ -1115,8 +1289,19 @@ int cs_store_save_dib_asset(const CsStore *st, HBITMAP hbm, wchar_t *out_rel, si
                stime.wYear, stime.wMonth, stime.wDay,
                stime.wHour, stime.wMinute, stime.wSecond, seq);
     fname[127] = L'\0';
-    _snwprintf(dst, MAX_PATH * 2 - 1, L"%ls\\%ls", st->assets_dir, fname);
-    dst[MAX_PATH * 2 - 1] = L'\0';
+
+    CreateDirectoryW(st->assets_dir, NULL);
+    doc_name_to_subdir(doc_name, sub, MAX_PATH);
+    if (sub[0]) {
+        _snwprintf(dir, MAX_PATH * 2 - 1, L"%ls\\%ls", st->assets_dir, sub);
+        dir[MAX_PATH * 2 - 1] = L'\0';
+        CreateDirectoryW(dir, NULL);
+        _snwprintf(dst, MAX_PATH * 2 - 1, L"%ls\\%ls", dir, fname);
+        dst[MAX_PATH * 2 - 1] = L'\0';
+    } else {
+        _snwprintf(dst, MAX_PATH * 2 - 1, L"%ls\\%ls", st->assets_dir, fname);
+        dst[MAX_PATH * 2 - 1] = L'\0';
+    }
 
     if (SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
                                    &IID_IWICImagingFactory, (void **)&fac)) && fac) {
@@ -1141,10 +1326,195 @@ int cs_store_save_dib_asset(const CsStore *st, HBITMAP hbm, wchar_t *out_rel, si
     if (fac) IWICImagingFactory_Release(fac);
 
     if (ok) {
-        _snwprintf(out_rel, out_cap - 1, L"./_assets/%ls", fname);
+        if (sub[0])
+            _snwprintf(out_rel, out_cap - 1, L"./image/%ls/%ls", sub, fname);
+        else
+            _snwprintf(out_rel, out_cap - 1, L"./image/%ls", fname);
         out_rel[out_cap - 1] = L'\0';
     }
     return ok;
+}
+
+int cs_store_copy_attachment(const CsStore *st, const wchar_t *doc_name, const wchar_t *src_path, wchar_t *out_full, size_t out_cap)
+{
+    wchar_t root[MAX_PATH * 2], sub[MAX_PATH], dir[MAX_PATH * 2], dst[MAX_PATH * 2];
+    const wchar_t *base, *dot;
+    wchar_t stem[MAX_PATH], ext[64];
+    int suffix = 0;
+
+    if (!st || !src_path || !src_path[0]) return 0;
+    base = wcsrchr(src_path, L'\\');
+    if (base) base++;
+    else {
+        base = wcsrchr(src_path, L'/');
+        base = base ? (base + 1) : src_path;
+    }
+    if (!base[0]) return 0;
+
+    _snwprintf(root, MAX_PATH * 2 - 1, L"%ls\\assets", st->notes_dir);
+    root[MAX_PATH * 2 - 1] = L'\0';
+    CreateDirectoryW(root, NULL);
+
+    doc_name_to_subdir(doc_name, sub, MAX_PATH);
+    if (sub[0]) {
+        _snwprintf(dir, MAX_PATH * 2 - 1, L"%ls\\%ls", root, sub);
+        dir[MAX_PATH * 2 - 1] = L'\0';
+        CreateDirectoryW(dir, NULL);
+    } else {
+        wcsncpy(dir, root, MAX_PATH * 2 - 1);
+        dir[MAX_PATH * 2 - 1] = L'\0';
+    }
+
+    dot = wcsrchr(base, L'.');
+    if (dot && dot > base && wcslen(dot) < 60) {
+        size_t sl = (size_t)(dot - base);
+        if (sl >= MAX_PATH) sl = MAX_PATH - 1;
+        memcpy(stem, base, sl * sizeof(wchar_t));
+        stem[sl] = L'\0';
+        wcsncpy(ext, dot, 63);
+        ext[63] = L'\0';
+    } else {
+        wcsncpy(stem, base, MAX_PATH - 1);
+        stem[MAX_PATH - 1] = L'\0';
+        ext[0] = L'\0';
+    }
+
+    for (;;) {
+        if (suffix == 0)
+            _snwprintf(dst, MAX_PATH * 2 - 1, L"%ls\\%ls%ls", dir, stem, ext);
+        else
+            _snwprintf(dst, MAX_PATH * 2 - 1, L"%ls\\%ls_%d%ls", dir, stem, suffix, ext);
+        dst[MAX_PATH * 2 - 1] = L'\0';
+        if (GetFileAttributesW(dst) == INVALID_FILE_ATTRIBUTES) break;
+        suffix++;
+        if (suffix > 999) return 0;
+    }
+
+    if (!CopyFileW(src_path, dst, FALSE)) return 0;
+    if (out_full && out_cap > 0) {
+        wcsncpy(out_full, dst, out_cap - 1);
+        out_full[out_cap - 1] = L'\0';
+    }
+    return 1;
+}
+
+int cs_store_list_attachments(const CsStore *st, const wchar_t *doc_name, wchar_t out_names[][MAX_PATH], wchar_t out_paths[][MAX_PATH * 2], int max_out)
+{
+    wchar_t sub[MAX_PATH], dir[MAX_PATH * 2], pat[MAX_PATH * 2];
+    WIN32_FIND_DATAW fd;
+    HANDLE hf;
+    int cnt = 0;
+
+    if (!st || !doc_name || !doc_name[0]) return 0;
+    doc_name_to_subdir(doc_name, sub, MAX_PATH);
+    if (!sub[0]) return 0;
+
+    _snwprintf(dir, MAX_PATH * 2 - 1, L"%ls\\assets\\%ls", st->notes_dir, sub);
+    dir[MAX_PATH * 2 - 1] = L'\0';
+    _snwprintf(pat, MAX_PATH * 2 - 1, L"%ls\\*.*", dir);
+    pat[MAX_PATH * 2 - 1] = L'\0';
+
+    hf = FindFirstFileW(pat, &fd);
+    if (hf == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (out_names && cnt < max_out) {
+            wcsncpy(out_names[cnt], fd.cFileName, MAX_PATH - 1);
+            out_names[cnt][MAX_PATH - 1] = L'\0';
+        }
+        if (out_paths && cnt < max_out) {
+            _snwprintf(out_paths[cnt], MAX_PATH * 2 - 1, L"%ls\\%ls", dir, fd.cFileName);
+            out_paths[cnt][MAX_PATH * 2 - 1] = L'\0';
+        }
+        cnt++;
+        if (max_out > 0 && cnt >= max_out && (out_names || out_paths)) break;
+    } while (FindNextFileW(hf, &fd));
+    FindClose(hf);
+    return cnt;
+}
+
+static void move_doc_subdir_if_exists(const wchar_t *src_root, const wchar_t *dst_root, const wchar_t *sub)
+{
+    wchar_t src_dir[MAX_PATH * 2], dst_dir[MAX_PATH * 2], pat[MAX_PATH * 2];
+    WIN32_FIND_DATAW fd;
+    HANDLE hf;
+    DWORD attr;
+
+    if (!sub || !sub[0]) return;
+    _snwprintf(src_dir, MAX_PATH * 2 - 1, L"%ls\\%ls", src_root, sub);
+    src_dir[MAX_PATH * 2 - 1] = L'\0';
+    attr = GetFileAttributesW(src_dir);
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return;
+
+    CreateDirectoryW(dst_root, NULL);
+    _snwprintf(dst_dir, MAX_PATH * 2 - 1, L"%ls\\%ls", dst_root, sub);
+    dst_dir[MAX_PATH * 2 - 1] = L'\0';
+    CreateDirectoryW(dst_dir, NULL);
+
+    _snwprintf(pat, MAX_PATH * 2 - 1, L"%ls\\*.*", src_dir);
+    pat[MAX_PATH * 2 - 1] = L'\0';
+    hf = FindFirstFileW(pat, &fd);
+    if (hf != INVALID_HANDLE_VALUE) {
+        do {
+            wchar_t sf[MAX_PATH * 2], df[MAX_PATH * 2];
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            _snwprintf(sf, MAX_PATH * 2 - 1, L"%ls\\%ls", src_dir, fd.cFileName);
+            _snwprintf(df, MAX_PATH * 2 - 1, L"%ls\\%ls", dst_dir, fd.cFileName);
+            sf[MAX_PATH * 2 - 1] = L'\0';
+            df[MAX_PATH * 2 - 1] = L'\0';
+            if (!MoveFileExW(sf, df, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING)) {
+                if (CopyFileW(sf, df, FALSE)) DeleteFileW(sf);
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+    RemoveDirectoryW(src_dir);
+}
+
+int cs_store_move_page_to_project(CsStore *st, int idx, const wchar_t *dst_notes_dir)
+{
+    wchar_t src_file[MAX_PATH * 2], dst_file[MAX_PATH * 2];
+    wchar_t sub[MAX_PATH], src_img[MAX_PATH * 2], dst_img[MAX_PATH * 2];
+    wchar_t src_att[MAX_PATH * 2], dst_att[MAX_PATH * 2];
+    int was_pinned;
+
+    if (!st || idx < 0 || idx >= st->count || !dst_notes_dir || !dst_notes_dir[0]) return 0;
+    if (_wcsicmp(st->notes_dir, dst_notes_dir) == 0) return 0;
+
+    CreateDirectoryW(dst_notes_dir, NULL);
+    _snwprintf(src_file, MAX_PATH * 2 - 1, L"%ls\\%ls", st->notes_dir, st->pages[idx].filename);
+    src_file[MAX_PATH * 2 - 1] = L'\0';
+    _snwprintf(dst_file, MAX_PATH * 2 - 1, L"%ls\\%ls", dst_notes_dir, st->pages[idx].filename);
+    dst_file[MAX_PATH * 2 - 1] = L'\0';
+
+    if (!MoveFileExW(src_file, dst_file, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING)) {
+        if (!CopyFileW(src_file, dst_file, FALSE)) return 0;
+        DeleteFileW(src_file);
+    }
+
+    doc_name_to_subdir(st->pages[idx].filename, sub, MAX_PATH);
+    if (sub[0]) {
+        _snwprintf(src_img, MAX_PATH * 2 - 1, L"%ls\\image", st->notes_dir);
+        _snwprintf(dst_img, MAX_PATH * 2 - 1, L"%ls\\image", dst_notes_dir);
+        src_img[MAX_PATH * 2 - 1] = L'\0'; dst_img[MAX_PATH * 2 - 1] = L'\0';
+        move_doc_subdir_if_exists(src_img, dst_img, sub);
+
+        _snwprintf(src_att, MAX_PATH * 2 - 1, L"%ls\\assets", st->notes_dir);
+        _snwprintf(dst_att, MAX_PATH * 2 - 1, L"%ls\\assets", dst_notes_dir);
+        src_att[MAX_PATH * 2 - 1] = L'\0'; dst_att[MAX_PATH * 2 - 1] = L'\0';
+        move_doc_subdir_if_exists(src_att, dst_att, sub);
+    }
+
+    was_pinned = st->pages[idx].pinned || (st->pages[idx].last_accessed > 0);
+    free(st->pages[idx].body);
+    page_free_links(&st->pages[idx]);
+    if (idx < st->count - 1) {
+        memmove(&st->pages[idx], &st->pages[idx + 1], (size_t)(st->count - 1 - idx) * sizeof(CsPage));
+    }
+    st->count--;
+    if (was_pinned) save_pins_meta(st);
+    cs_store_rebuild_backlinks(st);
+    return 1;
 }
 
 /* -------------------------------------------------------------------------
@@ -2139,7 +2509,7 @@ static void obs_url_decode(const wchar_t *src, wchar_t *dst, size_t cap)
 }
 
 static const wchar_t *obs_resolve_and_copy_asset(
-    CsStore *st, ObsScan *sc, const wchar_t *md_dir, const wchar_t *ref, int *copied_cnt)
+    CsStore *st, ObsScan *sc, const wchar_t *doc_name, const wchar_t *md_dir, const wchar_t *ref, int *copied_cnt)
 {
     wchar_t decoded[MAX_PATH * 2];
     wchar_t norm[MAX_PATH * 2];
@@ -2167,7 +2537,7 @@ static const wchar_t *obs_resolve_and_copy_asset(
     for (k = 0; k < sc->asset_cnt; k++) {
         if (sc->assets[k].rel_path && _wcsicmp(sc->assets[k].rel_path, norm) == 0) {
             if (!sc->assets[k].copied_rel[0]) {
-                if (cs_store_copy_asset_file(st, sc->assets[k].full_path, sc->assets[k].copied_rel, MAX_PATH)) {
+                if (cs_store_copy_asset_file(st, doc_name, sc->assets[k].full_path, sc->assets[k].copied_rel, MAX_PATH)) {
                     if (copied_cnt) (*copied_cnt)++;
                 }
             }
@@ -2181,7 +2551,7 @@ static const wchar_t *obs_resolve_and_copy_asset(
     for (k = 0; k < sc->asset_cnt; k++) {
         if (sc->assets[k].base_name && _wcsicmp(sc->assets[k].base_name, base) == 0) {
             if (!sc->assets[k].copied_rel[0]) {
-                if (cs_store_copy_asset_file(st, sc->assets[k].full_path, sc->assets[k].copied_rel, MAX_PATH)) {
+                if (cs_store_copy_asset_file(st, doc_name, sc->assets[k].full_path, sc->assets[k].copied_rel, MAX_PATH)) {
                     if (copied_cnt) (*copied_cnt)++;
                 }
             }
@@ -2198,7 +2568,7 @@ static const wchar_t *obs_resolve_and_copy_asset(
         for (i = 0; cand[i]; i++) if (cand[i] == L'/') cand[i] = L'\\';
         if (GetFileAttributesW(cand) != INVALID_FILE_ATTRIBUTES) {
             tmp_rel[0] = L'\0';
-            if (cs_store_copy_asset_file(st, cand, tmp_rel, MAX_PATH)) {
+            if (cs_store_copy_asset_file(st, doc_name, cand, tmp_rel, MAX_PATH)) {
                 if (copied_cnt) (*copied_cnt)++;
                 return tmp_rel;
             }
@@ -2415,7 +2785,7 @@ static int obs_import_single_md(CsStore *st, ObsScan *sc, const wchar_t *md_path
                         memcpy(target, q + 3, tlen * sizeof(wchar_t));
                         target[tlen] = L'\0';
                         if (obs_is_img_ext(target)) {
-                            const wchar_t *asset_rel = obs_resolve_and_copy_asset(st, sc, md_dir, target, copied_assets);
+                            const wchar_t *asset_rel = obs_resolve_and_copy_asset(st, sc, title, md_dir, target, copied_assets);
                             if (asset_rel) {
                                 obsw_append_str(&out, L"![");
                                 obsw_append_str(&out, target);
@@ -2447,10 +2817,12 @@ static int obs_import_single_md(CsStore *st, ObsScan *sc, const wchar_t *md_path
                             memcpy(imgp, cb + 2, plen * sizeof(wchar_t));
                             imgp[plen] = L'\0';
                             if (!is_url_token(imgp) &&
+                                _wcsnicmp(imgp, L"./image/", 8) != 0 &&
+                                _wcsnicmp(imgp, L"image/", 6) != 0 &&
                                 _wcsnicmp(imgp, L"./_assets/", 10) != 0 &&
                                 _wcsnicmp(imgp, L"_assets/", 8) != 0 &&
                                 obs_is_img_ext(imgp)) {
-                                const wchar_t *asset_rel = obs_resolve_and_copy_asset(st, sc, md_dir, imgp, copied_assets);
+                                const wchar_t *asset_rel = obs_resolve_and_copy_asset(st, sc, title, md_dir, imgp, copied_assets);
                                 if (asset_rel) {
                                     obsw_append(&out, q, (size_t)((cb + 2) - q));
                                     obsw_append_str(&out, asset_rel);
@@ -2539,30 +2911,39 @@ static void write_base64(FILE *fp, const uint8_t *data, size_t len)
     }
 }
 
-static void export_html_assets_map(FILE *fp, const CsStore *st)
+static void export_html_assets_dir(FILE *fp, const wchar_t *dir_path, const char *rel_prefix, int *first, int depth)
 {
     wchar_t pat[MAX_PATH * 2];
     WIN32_FIND_DATAW fd;
     HANDLE hf;
-    int first = 1;
-
-    fputs("const ASSETS={", fp);
-    _snwprintf(pat, MAX_PATH * 2 - 1, L"%ls\\*.*", st->assets_dir);
+    if (depth > 4) return;
+    _snwprintf(pat, MAX_PATH * 2 - 1, L"%ls\\*.*", dir_path);
     pat[MAX_PATH * 2 - 1] = L'\0';
     hf = FindFirstFileW(pat, &fd);
-    if (hf != INVALID_HANDLE_VALUE) {
-        do {
-            const wchar_t *ext;
+    if (hf == INVALID_HANDLE_VALUE) return;
+    do {
+        wchar_t full[MAX_PATH * 2];
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        _snwprintf(full, MAX_PATH * 2 - 1, L"%ls\\%ls", dir_path, fd.cFileName);
+        full[MAX_PATH * 2 - 1] = L'\0';
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            char *du8 = wide_to_utf8(fd.cFileName, NULL);
+            if (du8) {
+                char subpref[MAX_PATH * 3];
+                snprintf(subpref, sizeof(subpref), "%s/%s", rel_prefix, du8);
+                export_html_assets_dir(fp, full, subpref, first, depth + 1);
+                free(du8);
+            }
+            continue;
+        }
+        {
+            const wchar_t *ext = wcsrchr(fd.cFileName, L'.');
             const char *mime = NULL;
-            wchar_t full[MAX_PATH * 2];
             HANDLE h;
             LARGE_INTEGER fsz;
             uint8_t *raw;
             DWORD rd = 0;
             char *nu8;
-
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            ext = wcsrchr(fd.cFileName, L'.');
             if (!ext) continue;
             if (_wcsicmp(ext, L".png") == 0) mime = "image/png";
             else if (_wcsicmp(ext, L".jpg") == 0 || _wcsicmp(ext, L".jpeg") == 0) mime = "image/jpeg";
@@ -2570,8 +2951,6 @@ static void export_html_assets_map(FILE *fp, const CsStore *st)
             else if (_wcsicmp(ext, L".webp") == 0) mime = "image/webp";
             else continue;
 
-            _snwprintf(full, MAX_PATH * 2 - 1, L"%ls\\%ls", st->assets_dir, fd.cFileName);
-            full[MAX_PATH * 2 - 1] = L'\0';
             h = CreateFileW(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
             if (h == INVALID_HANDLE_VALUE) continue;
@@ -2587,19 +2966,30 @@ static void export_html_assets_map(FILE *fp, const CsStore *st)
             nu8 = wide_to_utf8(fd.cFileName, NULL);
             if (nu8 && rd > 0) {
                 char key[MAX_PATH * 3];
-                snprintf(key, sizeof(key), "_assets/%s", nu8);
-                if (!first) fputc(',', fp);
+                snprintf(key, sizeof(key), "%s/%s", rel_prefix, nu8);
+                if (!(*first)) fputc(',', fp);
                 json_write_escaped(fp, key);
                 fprintf(fp, ":\"data:%s;base64,", mime);
                 write_base64(fp, raw, rd);
                 fputc('"', fp);
-                first = 0;
+                *first = 0;
             }
             free(nu8);
             free(raw);
-        } while (FindNextFileW(hf, &fd));
-        FindClose(hf);
-    }
+        }
+    } while (FindNextFileW(hf, &fd));
+    FindClose(hf);
+}
+
+static void export_html_assets_map(FILE *fp, const CsStore *st)
+{
+    wchar_t legacy[MAX_PATH * 2];
+    int first = 1;
+    fputs("const ASSETS={", fp);
+    export_html_assets_dir(fp, st->assets_dir, "image", &first, 0);
+    _snwprintf(legacy, MAX_PATH * 2 - 1, L"%ls\\_assets", st->notes_dir);
+    legacy[MAX_PATH * 2 - 1] = L'\0';
+    export_html_assets_dir(fp, legacy, "_assets", &first, 0);
     fputs("};\n", fp);
 }
 
@@ -2677,13 +3067,13 @@ int cs_store_export_html(const CsStore *st, const wchar_t *html_path)
         "function extractLinks(p){const set=new Set();const lines=(p.body||'').split(/\\r?\\n/);let fence=false;"
         "for(let i=1;i<lines.length;i++){const l=lines[i];if(/^\\s*```/.test(l)){fence=!fence;continue;}if(fence)continue;"
         "let m;const r1=/\\[\\[([^\\]|]+)(?:\\|[^\\]]+)?\\]\\]/g;while((m=r1.exec(l)))set.add(m[1].trim());"
-        "const r2=/\\[([^\\[\\]]+)\\]/g;while((m=r2.exec(l))){const s=m[1].trim();if(s===' '||s==='x'||s==='X')continue;if(/^[*\\/\\-_]+\\s/.test(s))continue;if(/^https?:\\/\\//.test(s)||/^\\.?\\/?_assets\\//.test(s))continue;set.add(s);}"
+        "const r2=/\\[([^\\[\\]]+)\\]/g;while((m=r2.exec(l))){const s=m[1].trim();if(s===' '||s==='x'||s==='X')continue;if(/^[*\\/\\-_]+\\s/.test(s))continue;if(/^https?:\\/\\//.test(s)||/^\\.?\\/?(?:image|_assets)\\//.test(s))continue;set.add(s);}"
         "const r3=/(?:^|\\s)#([^\\s#\\[\\]]+)/g;while((m=r3.exec(l)))set.add(m[1].trim());}"
         "set.delete(p.title);return Array.from(set);}"
         "function esc(s){return s.replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}"
         "function fmtInline(s){return esc(s)"
         ".replace(/!\\[([^\\]]*)\\]\\(([^)]+)\\)/g,(_,alt,u)=>`<img src=\"${resolveAsset(u)}\" alt=\"${alt}\" style=\"max-width:100%;max-height:360px;border-radius:6px;margin:6px 0;display:block\">`)"
-        ".replace(/\\[(\\.?\\/?_assets\\/[^\\]]+)\\]/g,(_,u)=>`<img src=\"${resolveAsset(u)}\" style=\"max-width:100%;max-height:360px;border-radius:6px;margin:6px 0;display:block\">`)"
+        ".replace(/\\[(\\.?\\/?(?:image|_assets)\\/[^\\]]+)\\]/g,(_,u)=>`<img src=\"${resolveAsset(u)}\" style=\"max-width:100%;max-height:360px;border-radius:6px;margin:6px 0;display:block\">`)"
         ".replace(/`([^`]+)`/g,'<code>$1</code>')"
         ".replace(/\\*\\*([^*]+)\\*\\*/g,'<b>$1</b>')"
         ".replace(/~~([^~]+)~~/g,'<s>$1</s>')"
