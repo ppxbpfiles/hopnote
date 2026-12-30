@@ -477,8 +477,8 @@ static void load_ini(wchar_t *notes_dir, size_t cap)
                                                  g_app.dark_mode ? CS_THEME_DARK : CS_THEME_LIGHT, ini);
     if (g_app.theme_id < 0 || g_app.theme_id >= CS_THEME_COUNT) g_app.theme_id = CS_THEME_LIGHT;
     g_app.bevel_style = GetPrivateProfileIntW(L"hopnote", L"BevelStyle", 0, ini) ? 1 : 0;
-    g_app.view_mode = (int)GetPrivateProfileIntW(L"hopnote", L"ViewMode", VIEW_EDIT, ini);
-    if (g_app.view_mode < 0 || g_app.view_mode > 2) g_app.view_mode = VIEW_EDIT;
+    g_app.view_mode = (int)GetPrivateProfileIntW(L"hopnote", L"ViewMode", VIEW_READ, ini);
+    if (g_app.view_mode < 0 || g_app.view_mode > 2) g_app.view_mode = VIEW_READ;
     g_app.sort_mode = (int)GetPrivateProfileIntW(L"hopnote", L"SortMode", CS_SORT_UPDATED, ini);
     if (g_app.sort_mode < 0 || g_app.sort_mode > 4) g_app.sort_mode = CS_SORT_UPDATED;
     g_app.home_list_mode = GetPrivateProfileIntW(L"hopnote", L"HomeListMode", 0, ini) ? 1 : 0;
@@ -4722,12 +4722,15 @@ static void show_home(void)
 {
     ac_close();
     flush_current_page();
+    if (g_app.view_mode == VIEW_EDIT)
+        g_app.view_mode = VIEW_READ;
     g_app.on_home = 1;
     g_app.cur_page = -1;
     refresh_query();
     refresh_tree();
     layout_controls();
     update_toolbar_labels();
+    update_menu_checks();
     update_window_title();
     InvalidateRect(g_app.hwnd, NULL, FALSE);
 }
@@ -4737,6 +4740,8 @@ static void open_page_by_index(int idx, int push_hist)
     if (idx < 0 || idx >= g_app.store.count) return;
     ac_close();
     flush_current_page();
+    if (g_app.view_mode == VIEW_EDIT)
+        g_app.view_mode = VIEW_READ;
 
     g_app.on_home = 0;
     g_app.cur_page = idx;
@@ -4776,6 +4781,7 @@ static void open_page_by_index(int idx, int push_hist)
 
     layout_controls();
     update_toolbar_labels();
+    update_menu_checks();
     update_window_title();
     if (g_app.view_mode != VIEW_READ)
         SetFocus(g_app.h_editor);
@@ -4813,8 +4819,16 @@ static void open_page_by_title(const wchar_t *title, int push_hist)
         }
         if (idx >= 0) {
             open_page_by_index(idx, push_hist);
+            if (is_new && g_app.view_mode == VIEW_READ) {
+                g_app.view_mode = VIEW_EDIT;
+                layout_controls();
+                update_toolbar_labels();
+                update_menu_checks();
+                InvalidateRect(g_app.hwnd, NULL, FALSE);
+            }
             if (is_new && g_app.h_editor && g_app.view_mode != VIEW_READ) {
                 int elen = GetWindowTextLengthW(g_app.h_editor);
+                SetFocus(g_app.h_editor);
                 SendMessageW(g_app.h_editor, EM_SETSEL, (WPARAM)elen, (LPARAM)elen);
             }
         }
@@ -5401,6 +5415,15 @@ static LRESULT CALLBACK editor_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         }
         if (wParam == VK_F3) {
             editor_jump_link_at_caret();
+            return 0;
+        }
+        if (wParam == VK_ESCAPE && !g_app.ac_open && g_app.view_mode == VIEW_EDIT) {
+            flush_current_page();
+            g_app.view_mode = VIEW_READ;
+            layout_controls();
+            update_toolbar_labels();
+            update_menu_checks();
+            InvalidateRect(g_app.hwnd, NULL, FALSE);
             return 0;
         }
         if ((GetKeyState(VK_CONTROL) & 0x8000) && wParam == 'B') {
@@ -6989,7 +7012,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
         case IDC_READ_EDIT:
             g_app.view_mode = VIEW_EDIT;
-            save_ini();
             layout_controls();
             update_toolbar_labels();
             update_menu_checks();
@@ -7151,9 +7173,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (!g_app.on_home && PtInRect(&g_app.rc_preview, pt)) {
             if (g_app.view_mode == VIEW_READ) {
                 g_app.view_mode = VIEW_EDIT;
-                save_ini();
                 layout_controls();
                 update_toolbar_labels();
+                update_menu_checks();
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             SetFocus(g_app.h_editor);
