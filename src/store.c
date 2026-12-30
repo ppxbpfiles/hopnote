@@ -783,13 +783,18 @@ int cs_store_create_or_open(CsStore *st, const wchar_t *title, const wchar_t *in
 
     tlen = title ? wcslen(title) : 0;
     blen = initial_body ? wcslen(initial_body) : 0;
-    full_text = (wchar_t *)malloc((tlen + blen + 8) * sizeof(wchar_t));
+    full_text = (wchar_t *)malloc((tlen + blen + 12) * sizeof(wchar_t));
     if (!full_text) return -1;
 
-    if (blen > 0)
-        swprintf(full_text, tlen + blen + 7, L"%ls\r\n%ls", title ? title : L"Untitled", initial_body);
-    else
-        swprintf(full_text, tlen + 7, L"%ls\r\n", title ? title : L"Untitled");
+    {
+        const wchar_t *tpre = (st->default_ext == CS_EXT_MD &&
+                               !(title && title[0] == L'#' && (title[1] == L' ' || title[1] == L'\t')))
+                              ? L"# " : L"";
+        if (blen > 0)
+            swprintf(full_text, tlen + blen + 11, L"%ls%ls\r\n%ls", tpre, title ? title : L"Untitled", initial_body);
+        else
+            swprintf(full_text, tlen + 11, L"%ls%ls\r\n", tpre, title ? title : L"Untitled");
+    }
 
     idx = st->count++;
     p = &st->pages[idx];

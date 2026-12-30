@@ -1466,7 +1466,7 @@ int cs_render_preview(
                         time_t tt = (time_t)uts;
                         struct tm *tmv = localtime(&tt);
                         if (tmv) {
-                            _snwprintf(dbuf, 31, L"%04d-%02d-%02d %02d:%02d",
+                            _snwprintf(dbuf, 31, L"\u66F4\u65B0: %04d-%02d-%02d %02d:%02d",
                                        tmv->tm_year + 1900, tmv->tm_mon + 1, tmv->tm_mday,
                                        tmv->tm_hour, tmv->tm_min);
                             dbuf[31] = L'\0';
@@ -1474,8 +1474,8 @@ int cs_render_preview(
                     }
                 }
             }
-            if (dbuf[0] && tr.right - tr.left > 180)
-                tr.right -= 116;
+            if (dbuf[0] && tr.right - tr.left > 210)
+                tr.right -= 146;
             SelectObject(hdc, rc->f_title);
             SetTextColor(hdc, th->text);
             if (tr.bottom >= area->top && tr.top <= area->bottom) {
