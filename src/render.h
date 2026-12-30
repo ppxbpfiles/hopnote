@@ -5,9 +5,9 @@
 
 typedef struct CsHitItem {
     RECT    rc;
-    int     kind;        /* 0=page_idx, 1=link_title, 2=url */
+    int     kind;        /* 0=page_idx, 1=link_title, 2=url, 3=local_image_path */
     int     page_idx;
-    wchar_t target[CS_MAX_TITLE];
+    wchar_t target[MAX_PATH * 2];
 } CsHitItem;
 
 typedef struct CsHitList {

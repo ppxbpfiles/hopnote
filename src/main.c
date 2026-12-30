@@ -32,6 +32,8 @@
 #define APP_TITLE       L"HopNote"
 #define TIMER_AUTOSAVE  1
 #define TIMER_STYLE     2
+#define TIMER_FILTER_HIST 3
+#define MAX_FILTER_HIST 24
 #define TOOLBAR_H       38
 #define FMTBAR_H        32
 #define STATUSBAR_H     22
@@ -64,6 +66,8 @@ enum {
     IDC_BTN_PAD    = 1019,
     IDC_BTN_HOMELIST = 1023,
     IDC_BTN_HELP     = 1024,
+    IDC_BTN_SRCH_CLR = 1025,
+    IDC_BTN_SRCH_HIST = 1026,
     IDC_CMB_PROJ   = 1014,
     IDC_BTN_VIEW   = 1007,
     IDC_BTN_PIN    = 1008,
@@ -170,6 +174,11 @@ enum {
     IDM_OPEN_FILER  = 2052,
     IDM_SET_EXT_FILER = 2053,
     IDM_CLR_EXT_FILER = 2054,
+    IDM_SET_EXT_VIEWER = 2300,
+    IDM_CLR_EXT_VIEWER = 2301,
+    IDM_SRCH_HIST_BASE     = 2400,
+    IDM_SRCH_HIST_DEL_BASE = 2430,
+    IDM_SRCH_HIST_CLEAR    = 2460,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
     IDM_VIEW_TREE   = 2057,
@@ -254,7 +263,7 @@ typedef struct ProjectEntry {
 
 typedef struct App {
     HWND        hwnd;
-    HWND        h_proj, h_tree_btn, h_home, h_back, h_fwd, h_srch, h_sort, h_list_btn, h_new, h_img, h_grep, h_filer, h_howm, h_clip_btn, h_pad_btn, h_view, h_pin, h_theme, h_help_btn, h_status;
+    HWND        h_proj, h_tree_btn, h_home, h_back, h_fwd, h_srch, h_srch_clr, h_srch_hist, h_sort, h_list_btn, h_new, h_img, h_grep, h_filer, h_howm, h_clip_btn, h_pad_btn, h_view, h_pin, h_theme, h_help_btn, h_status;
     HWND        h_tt;
     HWND        h_tree;
     HIMAGELIST  h_tree_iml;
@@ -332,6 +341,7 @@ typedef struct App {
     int         dirty;
     wchar_t     ext_editor[MAX_PATH * 2];
     wchar_t     ext_filer[MAX_PATH * 2];
+    wchar_t     ext_viewer[MAX_PATH * 2];
     wchar_t     susie_dir[MAX_PATH * 2];
     wchar_t     dll_dir[MAX_PATH * 2];
     wchar_t     hk_scrap[32];
@@ -345,6 +355,8 @@ typedef struct App {
     int         query_cnt;
     int         query_cap;
     wchar_t     query_text[256];
+    wchar_t     filter_hist[MAX_FILTER_HIST][256];
+    int         filter_hist_cnt;
 
     /* Navigation history */
     int         hist[128];
@@ -513,6 +525,7 @@ static void load_ini(wchar_t *notes_dir, size_t cap)
     }
     GetPrivateProfileStringW(L"hopnote", L"ExternalEditor", L"", g_app.ext_editor, MAX_PATH * 2, ini);
     GetPrivateProfileStringW(L"hopnote", L"ExternalFiler",  L"", g_app.ext_filer,  MAX_PATH * 2, ini);
+    GetPrivateProfileStringW(L"hopnote", L"ExternalViewer", L"", g_app.ext_viewer, MAX_PATH * 2, ini);
     raw[0] = L'\0';
     GetPrivateProfileStringW(L"hopnote", L"SusiePluginDir", L"", raw, MAX_PATH * 2, ini);
     from_portable_path(dir, raw, g_app.susie_dir, MAX_PATH * 2);
@@ -524,6 +537,26 @@ static void load_ini(wchar_t *notes_dir, size_t cap)
     GetPrivateProfileStringW(L"hopnote", L"HotkeyPad",     L"Ctrl+Alt+S", g_app.hk_pad,   32, ini);
     GetPrivateProfileStringW(L"hopnote", L"HotkeyHelp",    L"Ctrl+Alt+H", g_app.hk_help,  32, ini);
     GetPrivateProfileStringW(L"hopnote", L"HotkeySnippet", L"Ctrl+Alt+I", g_app.hk_snip,  32, ini);
+
+    {
+        int n = (int)GetPrivateProfileIntW(L"hopnote", L"FilterHistCount", 0, ini);
+        int i;
+        if (n < 0) n = 0;
+        if (n > MAX_FILTER_HIST) n = MAX_FILTER_HIST;
+        g_app.filter_hist_cnt = 0;
+        for (i = 0; i < n; i++) {
+            wchar_t key[32], buf[256];
+            _snwprintf(key, 31, L"FilterHist%d", i);
+            key[31] = L'\0';
+            buf[0] = L'\0';
+            GetPrivateProfileStringW(L"hopnote", key, L"", buf, 256, ini);
+            if (buf[0]) {
+                wcsncpy(g_app.filter_hist[g_app.filter_hist_cnt], buf, 255);
+                g_app.filter_hist[g_app.filter_hist_cnt][255] = L'\0';
+                g_app.filter_hist_cnt++;
+            }
+        }
+    }
 }
 
 static void save_ini(void)
@@ -553,6 +586,7 @@ static void save_ini(void)
     WritePrivateProfileStringW(L"hopnote", L"NotesDir", rel, ini);
     WritePrivateProfileStringW(L"hopnote", L"ExternalEditor", g_app.ext_editor, ini);
     WritePrivateProfileStringW(L"hopnote", L"ExternalFiler",  g_app.ext_filer,  ini);
+    WritePrivateProfileStringW(L"hopnote", L"ExternalViewer", g_app.ext_viewer, ini);
     to_portable_path(exe_dir, g_app.susie_dir, rel, MAX_PATH * 2);
     WritePrivateProfileStringW(L"hopnote", L"SusiePluginDir", rel, ini);
     to_portable_path(exe_dir, g_app.dll_dir, rel, MAX_PATH * 2);
@@ -568,6 +602,16 @@ static void save_ini(void)
         key[31] = L'\0';
         to_portable_path(exe_dir, g_app.projects[i].dir, rel, MAX_PATH * 2);
         WritePrivateProfileStringW(L"hopnote", key, rel, ini);
+    }
+    _snwprintf(num, 15, L"%d", g_app.filter_hist_cnt);
+    WritePrivateProfileStringW(L"hopnote", L"FilterHistCount", num, ini);
+    for (i = 0; i < MAX_FILTER_HIST; i++) {
+        _snwprintf(key, 31, L"FilterHist%d", i);
+        key[31] = L'\0';
+        if (i < g_app.filter_hist_cnt)
+            WritePrivateProfileStringW(L"hopnote", key, g_app.filter_hist[i], ini);
+        else
+            WritePrivateProfileStringW(L"hopnote", key, NULL, ini);
     }
 }
 
@@ -4591,6 +4635,90 @@ static void do_select_external_editor(void)
     }
 }
 
+static void do_select_external_viewer(void)
+{
+    OPENFILENAMEW ofn;
+    wchar_t path[MAX_PATH * 2];
+    wcsncpy(path, g_app.ext_viewer, MAX_PATH * 2 - 1);
+    path[MAX_PATH * 2 - 1] = L'\0';
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_app.hwnd;
+    ofn.lpstrFilter = L"Executable (*.exe;*.cmd;*.bat)\0*.exe;*.cmd;*.bat\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH * 2;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (GetOpenFileNameW(&ofn)) {
+        wcsncpy(g_app.ext_viewer, path, MAX_PATH * 2 - 1);
+        g_app.ext_viewer[MAX_PATH * 2 - 1] = L'\0';
+        save_ini();
+    }
+}
+
+static void open_image_in_external_viewer(const wchar_t *img_path)
+{
+    const wchar_t *q;
+    if (!img_path || !img_path[0]) return;
+    for (q = img_path; *q; q++) {
+        if (*q < 0x20 || *q == L'"') return;
+    }
+
+    if (!g_app.ext_viewer[0]) {
+        ShellExecuteW(g_app.hwnd, L"open", img_path, NULL, g_app.store.notes_dir, SW_SHOWNORMAL);
+        return;
+    }
+
+    {
+        wchar_t cmd[MAX_PATH * 6];
+        const wchar_t *p = g_app.ext_viewer;
+        size_t o = 0, cap = MAX_PATH * 6 - 1;
+        size_t flen = wcslen(img_path);
+        int replaced = 0;
+
+        if (wcschr(p, L' ') && p[0] != L'"' && !wcsstr(p, L"%s") && !wcsstr(p, L"%1") &&
+            GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) {
+            _snwprintf(cmd, cap, L"\"%ls\" \"%ls\"", p, img_path);
+            cmd[cap] = L'\0';
+        } else {
+            while (*p && o < cap) {
+                if (p[0] == L'%' && (p[1] == L's' || p[1] == L'1')) {
+                    if (o + flen < cap) {
+                        memcpy(cmd + o, img_path, flen * sizeof(wchar_t));
+                        o += flen;
+                    }
+                    p += 2;
+                    replaced = 1;
+                } else {
+                    cmd[o++] = *p++;
+                }
+            }
+            if (!replaced && o + flen + 4 < cap) {
+                cmd[o++] = L' ';
+                cmd[o++] = L'"';
+                memcpy(cmd + o, img_path, flen * sizeof(wchar_t));
+                o += flen;
+                cmd[o++] = L'"';
+            }
+            cmd[o] = L'\0';
+        }
+
+        {
+            STARTUPINFOW si;
+            PROCESS_INFORMATION pi;
+            memset(&si, 0, sizeof(si));
+            si.cb = sizeof(si);
+            if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL,
+                               g_app.store.notes_dir, &si, &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            } else {
+                ShellExecuteW(g_app.hwnd, L"open", g_app.ext_viewer, img_path,
+                              g_app.store.notes_dir, SW_SHOWNORMAL);
+            }
+        }
+    }
+}
+
 static void do_select_external_filer(void)
 {
     wchar_t buf[MAX_PATH * 2];
@@ -4901,6 +5029,31 @@ static void draw_toolbar_icon_button(const DRAWITEMSTRUCT *dis)
         SetTextColor(hdc, pressed ? RGB(255, 255, 255) : g_app.rctx.th.link);
         DrawTextW(hdc, L"?", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(hdc, of);
+    } else if (id == IDC_BTN_SRCH_CLR) {
+        int has_q = (g_app.query_text[0] != L'\0');
+        HPEN xp = CreatePen(PS_SOLID, has_q ? 2 : 1,
+                            pressed ? RGB(255, 255, 255) : (has_q ? fg : g_app.rctx.th.text_dim));
+        SelectObject(hdc, xp);
+        MoveToEx(hdc, cx - 3, cy - 3, NULL); LineTo(hdc, cx + 4, cy + 4);
+        MoveToEx(hdc, cx + 3, cy - 3, NULL); LineTo(hdc, cx - 4, cy + 4);
+        SelectObject(hdc, hpen);
+        DeleteObject(xp);
+    } else if (id == IDC_BTN_SRCH_HIST) {
+        int has_h = (g_app.filter_hist_cnt > 0);
+        COLORREF tc = pressed ? RGB(255, 255, 255) : (has_h ? fg : g_app.rctx.th.text_dim);
+        HBRUSH tb = CreateSolidBrush(tc);
+        HPEN tp = CreatePen(PS_SOLID, 1, tc);
+        POINT pts[3];
+        pts[0].x = cx - 4; pts[0].y = cy - 2;
+        pts[1].x = cx + 4; pts[1].y = cy - 2;
+        pts[2].x = cx;     pts[2].y = cy + 3;
+        SelectObject(hdc, tb);
+        SelectObject(hdc, tp);
+        Polygon(hdc, pts, 3);
+        SelectObject(hdc, hpen);
+        SelectObject(hdc, old_b);
+        DeleteObject(tb);
+        DeleteObject(tp);
     }
 
     SelectObject(hdc, old_p);
@@ -4978,6 +5131,152 @@ static void refresh_query(void)
     }
     g_app.grid_scroll = 0;
     InvalidateRect(g_app.hwnd, &g_app.rc_grid, FALSE);
+}
+
+static void filter_hist_add(const wchar_t *raw_q)
+{
+    wchar_t q[256];
+    const wchar_t *s = raw_q;
+    size_t len;
+    int i, found = -1;
+
+    if (!s) return;
+    while (*s && iswspace(*s)) s++;
+    wcsncpy(q, s, 255);
+    q[255] = L'\0';
+    len = wcslen(q);
+    while (len > 0 && iswspace(q[len - 1])) q[--len] = L'\0';
+    if (!q[0]) return;
+
+    for (i = 0; i < g_app.filter_hist_cnt; i++) {
+        if (wcscmp(g_app.filter_hist[i], q) == 0) {
+            found = i;
+            break;
+        }
+    }
+    if (found == 0) return;
+    if (found > 0) {
+        for (i = found; i > 0; i--)
+            wcscpy(g_app.filter_hist[i], g_app.filter_hist[i - 1]);
+        wcscpy(g_app.filter_hist[0], q);
+    } else {
+        int move_n = g_app.filter_hist_cnt;
+        if (move_n >= MAX_FILTER_HIST) move_n = MAX_FILTER_HIST - 1;
+        else g_app.filter_hist_cnt++;
+        for (i = move_n; i > 0; i--)
+            wcscpy(g_app.filter_hist[i], g_app.filter_hist[i - 1]);
+        wcscpy(g_app.filter_hist[0], q);
+    }
+    save_ini();
+    if (g_app.h_srch_hist) InvalidateRect(g_app.h_srch_hist, NULL, TRUE);
+}
+
+static void filter_hist_remove(int idx)
+{
+    int i;
+    if (idx < 0 || idx >= g_app.filter_hist_cnt) return;
+    for (i = idx; i < g_app.filter_hist_cnt - 1; i++)
+        wcscpy(g_app.filter_hist[i], g_app.filter_hist[i + 1]);
+    g_app.filter_hist_cnt--;
+    g_app.filter_hist[g_app.filter_hist_cnt][0] = L'\0';
+    save_ini();
+    if (g_app.h_srch_hist) InvalidateRect(g_app.h_srch_hist, NULL, TRUE);
+}
+
+static void filter_hist_clear_all(void)
+{
+    if (g_app.filter_hist_cnt <= 0) return;
+    g_app.filter_hist_cnt = 0;
+    save_ini();
+    if (g_app.h_srch_hist) InvalidateRect(g_app.h_srch_hist, NULL, TRUE);
+}
+
+static void escape_menu_text(const wchar_t *src, wchar_t *dst, size_t cap)
+{
+    size_t di = 0;
+    if (!dst || cap == 0) return;
+    while (src && *src && di + 1 < cap) {
+        if (*src == L'&') {
+            if (di + 2 >= cap) break;
+            dst[di++] = L'&';
+            dst[di++] = L'&';
+        } else {
+            dst[di++] = *src;
+        }
+        src++;
+    }
+    dst[di] = L'\0';
+}
+
+static void filter_apply_text(const wchar_t *q)
+{
+    KillTimer(g_app.hwnd, TIMER_FILTER_HIST);
+    if (!q) q = L"";
+    wcsncpy(g_app.query_text, q, 255);
+    g_app.query_text[255] = L'\0';
+    if (g_app.h_srch)
+        SetWindowTextW(g_app.h_srch, g_app.query_text);
+    if (g_app.query_text[0]) {
+        filter_hist_add(g_app.query_text);
+        if (!g_app.on_home) show_home();
+        else refresh_query();
+    } else {
+        refresh_query();
+    }
+    if (g_app.h_srch_clr) InvalidateRect(g_app.h_srch_clr, NULL, TRUE);
+}
+
+static void show_filter_history_menu(void)
+{
+    HMENU hm = CreatePopupMenu();
+    RECT rc;
+    int i, cmd;
+    if (!hm) return;
+
+    if (g_app.filter_hist_cnt == 0) {
+        AppendMenuW(hm, MF_STRING | MF_GRAYED, 0, L"(\u30D5\u30A3\u30EB\u30BF\u5C65\u6B74\u306F\u3042\u308A\u307E\u305B\u3093)");
+    } else {
+        HMENU hdel = CreatePopupMenu();
+        for (i = 0; i < g_app.filter_hist_cnt; i++) {
+            wchar_t esc[520], del_lbl[540];
+            escape_menu_text(g_app.filter_hist[i], esc, 520);
+            AppendMenuW(hm, MF_STRING, (UINT_PTR)(IDM_SRCH_HIST_BASE + i), esc);
+            if (hdel) {
+                _snwprintf(del_lbl, 539, L"\u00D7 %ls", esc);
+                del_lbl[539] = L'\0';
+                AppendMenuW(hdel, MF_STRING, (UINT_PTR)(IDM_SRCH_HIST_DEL_BASE + i), del_lbl);
+            }
+        }
+        AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+        if (hdel)
+            AppendMenuW(hm, MF_POPUP, (UINT_PTR)hdel, L"\u5C65\u6B74\u3092\u500B\u5225\u524A\u9664");
+        AppendMenuW(hm, MF_STRING, IDM_SRCH_HIST_CLEAR, L"\u5C65\u6B74\u3092\u3059\u3079\u3066\u524A\u9664");
+    }
+
+    if (g_app.h_srch)
+        GetWindowRect(g_app.h_srch, &rc);
+    else
+        GetWindowRect(g_app.hwnd, &rc);
+
+    cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+                         rc.left, rc.bottom + 1, 0, g_app.hwnd, NULL);
+    DestroyMenu(hm);
+
+    if (cmd >= IDM_SRCH_HIST_BASE && cmd < IDM_SRCH_HIST_BASE + g_app.filter_hist_cnt) {
+        int idx = cmd - IDM_SRCH_HIST_BASE;
+        if (GetKeyState(VK_SHIFT) & 0x8000) {
+            filter_hist_remove(idx);
+        } else {
+            wchar_t sel[256];
+            wcsncpy(sel, g_app.filter_hist[idx], 255);
+            sel[255] = L'\0';
+            filter_apply_text(sel);
+        }
+    } else if (cmd >= IDM_SRCH_HIST_DEL_BASE && cmd < IDM_SRCH_HIST_DEL_BASE + g_app.filter_hist_cnt) {
+        filter_hist_remove(cmd - IDM_SRCH_HIST_DEL_BASE);
+    } else if (cmd == IDM_SRCH_HIST_CLEAR) {
+        filter_hist_clear_all();
+    }
 }
 
 static void show_home(void)
@@ -5808,11 +6107,19 @@ static LRESULT CALLBACK editor_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
 static LRESULT CALLBACK srch_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+        if (wParam == VK_DOWN && ((GetKeyState(VK_MENU) & 0x8000) || GetWindowTextLengthW(hwnd) == 0)) {
+            show_filter_history_menu();
+            return 0;
+        }
+    }
     if (msg == WM_KEYDOWN) {
         if (wParam == VK_RETURN) {
             wchar_t q[CS_MAX_TITLE];
             GetWindowTextW(hwnd, q, CS_MAX_TITLE);
             if (q[0]) {
+                KillTimer(g_app.hwnd, TIMER_FILTER_HIST);
+                filter_hist_add(q);
                 int exact = cs_store_find(&g_app.store, q);
                 if (exact >= 0) open_page_by_index(exact, 1);
                 else if (g_app.on_home && g_app.query_cnt == 1) open_page_by_index(g_app.query_idx[0], 1);
@@ -5821,12 +6128,19 @@ static LRESULT CALLBACK srch_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return 0;
         }
         if (wParam == VK_ESCAPE) {
+            KillTimer(g_app.hwnd, TIMER_FILTER_HIST);
             SetWindowTextW(hwnd, L"");
             if (!g_app.on_home && g_app.view_mode != VIEW_READ)
                 SetFocus(g_app.h_editor);
             else
                 SetFocus(g_app.hwnd);
             return 0;
+        }
+    }
+    if (msg == WM_KILLFOCUS) {
+        if (g_app.query_text[0]) {
+            KillTimer(g_app.hwnd, TIMER_FILTER_HIST);
+            filter_hist_add(g_app.query_text);
         }
     }
     return CallWindowProcW(g_app.orig_srch_proc, hwnd, msg, wParam, lParam);
@@ -5860,10 +6174,12 @@ static void layout_controls(void)
 
     {
         int right_w = 98 + 31 + 31 + 31 + 31 + 31 + 12;
-        int srch_w = cw - x - right_w;
-        if (srch_w < 90) srch_w = 90;
-        MoveWindow(g_app.h_srch, x, y, srch_w, 22, TRUE);
-        x += srch_w + 6;
+        int srch_btns_w = 20 + 2 + 20 + 2;
+        int srch_w = cw - x - right_w - srch_btns_w;
+        if (srch_w < 70) srch_w = 70;
+        MoveWindow(g_app.h_srch,      x, y, srch_w, 22, TRUE); x += srch_w + 2;
+        MoveWindow(g_app.h_srch_clr,  x, y, 20,     22, TRUE); x += 22;
+        MoveWindow(g_app.h_srch_hist, x, y, 20,     22, TRUE); x += 26;
     }
 
     MoveWindow(g_app.h_sort,     x, y, 94, 140, TRUE); x += 98;
@@ -6675,6 +6991,9 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_FILER, L"\u5916\u90E8\u30D5\u30A1\u30A4\u30E9\u30FC\u3092\u6307\u5B9A...");
     AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_FILER, L"\u5916\u90E8\u30D5\u30A1\u30A4\u30E9\u30FC\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (Explorer)");
     AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_VIEWER, L"\u5916\u90E8\u753B\u50CF\u30D3\u30E5\u30FC\u30A2\u3092\u6307\u5B9A...");
+    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_VIEWER, L"\u5916\u90E8\u753B\u50CF\u30D3\u30E5\u30FC\u30A2\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (\u65E2\u5B9A\u30A2\u30D7\u30EA)");
+    AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
     AppendMenuW(hSet,  MF_STRING, IDM_SET_SUSIE_DIR, L"Susie \u30D7\u30E9\u30B0\u30A4\u30F3\u30D5\u30A9\u30EB\u30C0\u3092\u6307\u5B9A (*.sph)...");
     AppendMenuW(hSet,  MF_STRING, IDM_CLR_SUSIE_DIR, L"Susie \u30D7\u30E9\u30B0\u30A4\u30F3\u30D5\u30A9\u30EB\u30C0\u6307\u5B9A\u3092\u30AF\u30EA\u30A2");
     AppendMenuW(hSet,  MF_STRING, IDM_SET_DLL_DIR,   L"\u5916\u90E8 DLL \u30D5\u30A9\u30EB\u30C0\u3092\u6307\u5B9A (onigmo / bregonig / migemo)...");
@@ -6727,6 +7046,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         g_app.h_clip_btn = CreateWindowW(L"BUTTON", L"Clip", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_CLIP, hi, NULL);
         g_app.h_pad_btn  = CreateWindowW(L"BUTTON", L"Pad",  WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_PAD,  hi, NULL);
         g_app.h_srch  = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, (HMENU)IDC_EDIT_SRCH, hi, NULL);
+        g_app.h_srch_clr  = CreateWindowW(L"BUTTON", L"\u00D7", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_SRCH_CLR,  hi, NULL);
+        g_app.h_srch_hist = CreateWindowW(L"BUTTON", L"\u25BE", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_SRCH_HIST, hi, NULL);
         g_app.h_sort  = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, hwnd, (HMENU)IDC_CMB_SORT, hi, NULL);
         g_app.h_list_btn = CreateWindowW(L"BUTTON", L"\u4E00\u89A7", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_HOMELIST, hi, NULL);
         g_app.h_view  = CreateWindowW(L"BUTTON", L"\u5206\u5272", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_VIEW, hi, NULL);
@@ -6813,7 +7134,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
         {
             HWND ctrls[] = { g_app.h_proj, g_app.h_tree_btn, g_app.h_home, g_app.h_back, g_app.h_fwd, g_app.h_new, g_app.h_grep, g_app.h_filer, g_app.h_howm, g_app.h_clip_btn, g_app.h_pad_btn,
-                             g_app.h_srch, g_app.h_sort, g_app.h_list_btn, g_app.h_view, g_app.h_pin, g_app.h_theme, g_app.h_ac_list };
+                             g_app.h_srch, g_app.h_srch_clr, g_app.h_srch_hist, g_app.h_sort, g_app.h_list_btn, g_app.h_view, g_app.h_pin, g_app.h_theme, g_app.h_ac_list };
             int i;
             for (i = 0; i < (int)(sizeof(ctrls) / sizeof(ctrls[0])); i++)
                 SendMessageW(ctrls[i], WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
@@ -6848,6 +7169,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_howm,     L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0) [Ctrl+Shift+T]");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_clip_btn, L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2 [Ctrl+Alt+V] (Shift+\u30AF\u30EA\u30C3\u30AF\u3067\u81EA\u52D5\u76E3\u8996ON/OFF)");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_pad_btn,  L"\u7D19\u675F\u4ED8\u7B8B (\u30D1\u30E9\u30D1\u30E9\u30E1\u30E2) [Ctrl+Shift+P / Ctrl+Alt+S]");
+            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_srch_clr,  L"\u30D5\u30A3\u30EB\u30BF\u3092\u89E3\u9664 (\u5165\u529B\u6B04\u3092\u30AF\u30EA\u30A2) [Esc]");
+            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_srch_hist, L"\u30D5\u30A3\u30EB\u30BF\u5C65\u6B74 (\u30AF\u30EA\u30C3\u30AF\u3067\u9078\u629E / Shift+\u30AF\u30EA\u30C3\u30AF\u30FB\u30B5\u30D6\u30E1\u30CB\u30E5\u30FC\u3067\u524A\u9664) [Alt+\u2193]");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_list_btn, L"\u30BF\u30A4\u30C8\u30EB\u4E00\u89A7 / \u30AB\u30FC\u30C9\u8868\u793A\u5207\u66FF");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_view,     L"\u8868\u793A\u30E2\u30FC\u30C9\u5207\u66FF (\u7DE8\u96C6/\u95B2\u89A7/\u5206\u5272)");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_pin,      L"\u30D4\u30F3\u7559\u3081");
@@ -7057,6 +7380,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         } else if (wParam == TIMER_STYLE) {
             KillTimer(hwnd, TIMER_STYLE);
             apply_wysiwyg_styles();
+        } else if (wParam == TIMER_FILTER_HIST) {
+            KillTimer(hwnd, TIMER_FILTER_HIST);
+            if (g_app.query_text[0])
+                filter_hist_add(g_app.query_text);
         }
         return 0;
 
@@ -7081,11 +7408,16 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
         if (id == IDC_EDIT_SRCH && code == EN_CHANGE) {
             GetWindowTextW(g_app.h_srch, g_app.query_text, 256);
+            if (g_app.query_text[0])
+                SetTimer(hwnd, TIMER_FILTER_HIST, 1200, NULL);
+            else
+                KillTimer(hwnd, TIMER_FILTER_HIST);
             if (!g_app.on_home && g_app.query_text[0]) {
                 show_home();
             } else {
                 refresh_query();
             }
+            if (g_app.h_srch_clr) InvalidateRect(g_app.h_srch_clr, NULL, TRUE);
             return 0;
         }
         if (id == IDC_CMB_PROJ && code == CBN_SELCHANGE) {
@@ -7110,6 +7442,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
 
         switch (id) {
+        case IDC_BTN_SRCH_CLR:
+            KillTimer(hwnd, TIMER_FILTER_HIST);
+            g_app.query_text[0] = L'\0';
+            if (g_app.h_srch)
+                SetWindowTextW(g_app.h_srch, L"");
+            refresh_query();
+            if (g_app.h_srch_clr) InvalidateRect(g_app.h_srch_clr, NULL, TRUE);
+            if (g_app.h_srch) SetFocus(g_app.h_srch);
+            break;
+        case IDC_BTN_SRCH_HIST:
+            show_filter_history_menu();
+            break;
         case IDC_BTN_HOME:
         case IDM_VIEW_HOME:
             show_home();
@@ -7563,6 +7907,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             g_app.ext_editor[0] = L'\0';
             save_ini();
             break;
+        case IDM_SET_EXT_VIEWER:
+            do_select_external_viewer();
+            break;
+        case IDM_CLR_EXT_VIEWER:
+            g_app.ext_viewer[0] = L'\0';
+            save_ini();
+            break;
         case IDM_EDIT_UNDO:   editor_do_undo(); break;
         case IDM_EDIT_REDO:   editor_do_redo(); break;
         case IDM_EDIT_CUT:    SendMessageW(g_app.h_editor, WM_CUT, 0, 0); break;
@@ -7694,6 +8045,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         int y = (short)HIWORD(lParam);
         POINT pt = { x, y };
         if (!g_app.on_home && PtInRect(&g_app.rc_preview, pt)) {
+            int hi = cs_hit_test(&g_app.prev_hits, x, y);
+            if (hi >= 0 && g_app.prev_hits.items[hi].kind == 3) {
+                open_image_in_external_viewer(g_app.prev_hits.items[hi].target);
+                return 0;
+            }
             if (g_app.view_mode == VIEW_READ) {
                 g_app.view_mode = VIEW_EDIT;
                 layout_controls();
@@ -7721,7 +8077,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         } else if (PtInRect(&g_app.rc_imgstrip, pt)) {
             int hi = cs_hit_test(&g_app.imgstrip_hits, x, y);
             if (hi >= 0 && g_app.imgstrip_hits.items[hi].target[0]) {
-                ShellExecuteW(hwnd, L"open", g_app.imgstrip_hits.items[hi].target, NULL, NULL, SW_SHOWNORMAL);
+                open_image_in_external_viewer(g_app.imgstrip_hits.items[hi].target);
             }
         } else if (PtInRect(&g_app.rc_attstrip, pt)) {
             int hi = cs_hit_test(&g_app.attstrip_hits, x, y);
@@ -7730,7 +8086,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
         } else if (PtInRect(&g_app.rc_preview, pt)) {
             int hi = cs_hit_test(&g_app.prev_hits, x, y);
-            if (hi >= 0) open_page_by_title(g_app.prev_hits.items[hi].target, 1);
+            if (hi >= 0) {
+                const CsHitItem *it = &g_app.prev_hits.items[hi];
+                if (it->kind == 3)
+                    open_image_in_external_viewer(it->target);
+                else
+                    open_page_by_title(it->target, 1);
+            }
         } else if (PtInRect(&g_app.rc_hops, pt)) {
             int hi = cs_hit_test(&g_app.hops_hits, x, y);
             if (hi >= 0) {

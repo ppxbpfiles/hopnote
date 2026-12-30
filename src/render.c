@@ -460,8 +460,8 @@ static void hit_add(CsHitList *hl, const RECT *rc, int kind, int page_idx, const
     it->kind = kind;
     it->page_idx = page_idx;
     if (target) {
-        wcsncpy(it->target, target, CS_MAX_TITLE - 1);
-        it->target[CS_MAX_TITLE - 1] = L'\0';
+        wcsncpy(it->target, target, MAX_PATH * 2 - 1);
+        it->target[MAX_PATH * 2 - 1] = L'\0';
     } else {
         it->target[0] = L'\0';
     }
@@ -1149,12 +1149,14 @@ static void draw_inline_runs(
                         if (avail_w > 40 && dw > avail_w) { dh = (int)((int64_t)dh * avail_w / dw); dw = avail_w; }
                         if (dh > 320) { dw = (int)((int64_t)dw * 320 / dh); dh = 320; }
                         if (*py + dh >= area->top && *py <= area->bottom) {
+                            RECT ir = { x0, *py + 4, x0 + dw, *py + 4 + dh };
                             HDC hImg = CreateCompatibleDC(hdc);
                             HGDIOBJ old = SelectObject(hImg, img->hbm);
                             SetStretchBltMode(hdc, HALFTONE);
                             StretchBlt(hdc, x0, *py + 4, dw, dh, hImg, 0, 0, img->w, img->h, SRCCOPY);
                             SelectObject(hImg, old);
                             DeleteDC(hImg);
+                            hit_add(hits, &ir, 3, -1, full);
                         }
                         *py += dh + 10;
                         x = x0;
@@ -1260,12 +1262,14 @@ static void draw_inline_runs(
                                 dh = 320;
                             }
                             if (*py + dh >= area->top && *py <= area->bottom) {
+                                RECT ir = { x0, *py + 4, x0 + dw, *py + 4 + dh };
                                 HDC hImg = CreateCompatibleDC(hdc);
                                 HGDIOBJ old = SelectObject(hImg, img->hbm);
                                 SetStretchBltMode(hdc, HALFTONE);
                                 StretchBlt(hdc, x0, *py + 4, dw, dh, hImg, 0, 0, img->w, img->h, SRCCOPY);
                                 SelectObject(hImg, old);
                                 DeleteDC(hImg);
+                                hit_add(hits, &ir, 3, -1, full);
                             }
                             *py += dh + 10;
                             x = x0;
