@@ -2033,29 +2033,20 @@ static int extract_title_ymd(const wchar_t *title, int *oy, int *om, int *od)
     return 0;
 }
 
-/* Check if page belongs to (year, month, day):
+static int is_howm_kind_char(wchar_t c)
+{
+    return (c == L'@' || c == L'!' || c == L'+' || c == L'-' || c == L'~' || c == L'.');
+}
+
+/* Check if page belongs to (year, month, day) as a normal note:
  * 1) Explicit YYYY-MM-DD / YYYY/MM/DD in title
- * 2) howm-style [YYYY-MM-DD] in body
- * 3) Fallback to created (when sort_mode==CS_SORT_CREATED) or updated timestamp */
-static int page_matches_cal_ymd(const CsPage *p, int sort_mode, int year, int month, int day)
+ * 2) Fallback to created (when sort_mode==CS_SORT_CREATED) or updated timestamp */
+static int page_matches_cal_note_ymd(const CsPage *p, int sort_mode, int year, int month, int day)
 {
     int ty = 0, tm_m = 0, td = 0;
     if (!p) return 0;
     if (extract_title_ymd(p->title, &ty, &tm_m, &td)) {
         return (ty == year && tm_m == month && td == day);
-    }
-    if (p->body) {
-        int has_howm_date = 0;
-        const wchar_t *s = p->body;
-        while ((s = wcschr(s, L'[')) != NULL) {
-            if (parse_ymd_at(s + 1, &ty, &tm_m, &td) && s[11] == L']') {
-                has_howm_date = 1;
-                if (ty == year && tm_m == month && td == day)
-                    return 1;
-            }
-            s++;
-        }
-        if (has_howm_date) return 0;
     }
     {
         int64_t ts = (sort_mode == CS_SORT_CREATED) ? p->created : p->updated;
@@ -2068,29 +2059,6 @@ static int page_matches_cal_ymd(const CsPage *p, int sort_mode, int year, int mo
         }
     }
     return 0;
-}
-
-int cs_calendar_collect_day_pages(
-    const CsStore *st,
-    const int *indices,
-    int count,
-    int sort_mode,
-    int year,
-    int month,
-    int day,
-    int *out_pages,
-    int max_out)
-{
-    int i, found = 0;
-    if (!st || !indices || !out_pages || max_out <= 0) return 0;
-    for (i = 0; i < count && found < max_out; i++) {
-        int pidx = indices[i];
-        if (pidx < 0 || pidx >= st->count) continue;
-        if (page_matches_cal_ymd(&st->pages[pidx], sort_mode, year, month, day)) {
-            out_pages[found++] = pidx;
-        }
-    }
-    return found;
 }
 
 static void cal_format_chip_title(const wchar_t *title, wchar_t *out, size_t cap)
@@ -2107,6 +2075,88 @@ static void cal_format_chip_title(const wchar_t *title, wchar_t *out, size_t cap
     out[cap - 1] = L'\0';
 }
 
+int cs_calendar_collect_day_entries(
+    const CsStore *st,
+    const int *indices,
+    int count,
+    int sort_mode,
+    int schedule_only,
+    int year,
+    int month,
+    int day,
+    CsCalEntry *out_entries,
+    int max_out)
+{
+    int i, found = 0;
+    if (!st || !indices || !out_entries || max_out <= 0) return 0;
+
+    /* Pass 1: collect explicit howm schedule / deadline / TODO lines [YYYY-MM-DD](@|!|+|-|~|.) */
+    for (i = 0; i < count && found < max_out; i++) {
+        int pidx = indices[i];
+        const CsPage *pg;
+        const wchar_t *p;
+        if (pidx < 0 || pidx >= st->count) continue;
+        pg = &st->pages[pidx];
+        p = pg->body;
+        if (!p || !pg->body_len) continue;
+        while (*p && found < max_out) {
+            const wchar_t *eol = p;
+            const wchar_t *q;
+            while (*eol && *eol != L'\r' && *eol != L'\n') eol++;
+            for (q = p; q + 13 <= eol && found < max_out; q++) {
+                int y = 0, m = 0, d = 0;
+                if (*q == L'[' && parse_ymd_at(q + 1, &y, &m, &d) &&
+                    q[11] == L']' && is_howm_kind_char(q[12])) {
+                    if (y == year && m == month && d == day) {
+                        CsCalEntry *e = &out_entries[found++];
+                        const wchar_t *ts = q + 13;
+                        size_t slen;
+                        while (ts < eol && (*ts == L' ' || *ts == L'\t')) ts++;
+                        e->is_event    = 1;
+                        e->page_idx    = pidx;
+                        e->kind        = q[12];
+                        e->char_offset = (size_t)(q - pg->body);
+                        slen = (size_t)(eol - ts);
+                        if (slen > 0) {
+                            if (slen >= CS_MAX_TITLE) slen = CS_MAX_TITLE - 1;
+                            memcpy(e->label, ts, slen * sizeof(wchar_t));
+                            e->label[slen] = L'\0';
+                        } else {
+                            cal_format_chip_title(pg->title, e->label, CS_MAX_TITLE);
+                        }
+                    }
+                    break;
+                }
+            }
+            p = eol;
+            if (*p == L'\r') p++;
+            if (*p == L'\n') p++;
+        }
+    }
+
+    if (schedule_only) return found;
+
+    /* Pass 2: collect normal notes matching this date (skip pages already listed as event on this date) */
+    for (i = 0; i < count && found < max_out; i++) {
+        int pidx = indices[i];
+        int j, already = 0;
+        if (pidx < 0 || pidx >= st->count) continue;
+        for (j = 0; j < found; j++) {
+            if (out_entries[j].page_idx == pidx) { already = 1; break; }
+        }
+        if (already) continue;
+        if (page_matches_cal_note_ymd(&st->pages[pidx], sort_mode, year, month, day)) {
+            CsCalEntry *e = &out_entries[found++];
+            e->is_event    = 0;
+            e->page_idx    = pidx;
+            e->kind        = 0;
+            e->char_offset = 0;
+            cal_format_chip_title(st->pages[pidx].title, e->label, CS_MAX_TITLE);
+        }
+    }
+    return found;
+}
+
 int cs_render_month_calendar(
     HDC hdc,
     const CsRenderCtx *rc,
@@ -2118,6 +2168,7 @@ int cs_render_month_calendar(
     int month,
     int hover_page,
     int sort_mode,
+    int schedule_only,
     CsHitList *hits)
 {
     const CsTheme *th = &rc->th;
@@ -2137,6 +2188,9 @@ int cs_render_month_calendar(
     };
     COLORREF sun_col = th->is_dark ? RGB(240, 128, 128) : RGB(205, 62, 62);
     COLORREF sat_col = th->is_dark ? RGB(120, 178, 245) : RGB(45, 110, 200);
+    COLORREF ev_sched_col = th->is_dark ? RGB(96, 165, 250) : RGB(37, 99, 235);
+    COLORREF ev_dead_col  = th->is_dark ? RGB(248, 113, 113) : RGB(220, 38, 38);
+    COLORREF ev_todo_col  = th->is_dark ? RGB(74, 222, 128) : RGB(22, 163, 74);
     COLORREF out_bg_col = blend_rgb(th->bg, th->panel_bg, 55, 100);
     COLORREF today_bg_col = blend_rgb(th->card_bg, th->link, th->is_dark ? 18 : 10, 100);
 
@@ -2181,8 +2235,8 @@ int cs_render_month_calendar(
         RECT b_prev  = { area->left + 12, area->top + 7, area->left + 78, area->top + 33 };
         RECT b_today = { area->left + 84, area->top + 7, area->left + 136, area->top + 33 };
         RECT b_next  = { area->left + 142, area->top + 7, area->left + 208, area->top + 33 };
+        RECT b_mode  = { area->right - 122, area->top + 7, area->right - 12, area->top + 33 };
         RECT tr      = { area->left + 216, area->top, area->right - 216, area->top + hdr_h };
-        RECT hint_r  = { area->right - 260, area->top, area->right - 14, area->top + hdr_h };
         wchar_t mtitle[64];
 
         FillRect(hdc, &hr, hdr_br);
@@ -2202,9 +2256,26 @@ int cs_render_month_calendar(
         DrawTextW(hdc, L"\u4ECA\u65E5", -1, &b_today, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         DrawTextW(hdc, L"\u7FCC\u6708 \u25B6", -1, &b_next, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+        /* Schedule-only / All toggle button on right */
+        {
+            HBRUSH mb = CreateSolidBrush(schedule_only ? th->link : th->card_bg);
+            HPEN mp = CreatePen(PS_SOLID, 1, schedule_only ? th->link : th->card_border);
+            SelectObject(hdc, mb);
+            SelectObject(hdc, mp);
+            RoundRect(hdc, b_mode.left, b_mode.top, b_mode.right, b_mode.bottom, 6, 6);
+            SetTextColor(hdc, schedule_only ? RGB(255, 255, 255) : th->text);
+            DrawTextW(hdc, schedule_only ? L"\u4E88\u5B9A\u306E\u307F\u8868\u793A" : L"\u3059\u3079\u3066\u8868\u793A",
+                      -1, &b_mode, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(hdc, cell_br);
+            SelectObject(hdc, chip_pen);
+            DeleteObject(mb);
+            DeleteObject(mp);
+        }
+
         hit_add(hits, &b_prev,  10, -1, L"");
         hit_add(hits, &b_today, 10,  0, L"");
         hit_add(hits, &b_next,  10,  1, L"");
+        hit_add(hits, &b_mode,  10,  2, L"");
 
         _snwprintf(mtitle, 63, L"%d\u5E74 %d\u6708", year, month);
         mtitle[63] = L'\0';
@@ -2213,15 +2284,8 @@ int cs_render_month_calendar(
         if (tr.right > tr.left + 80) {
             DrawTextW(hdc, mtitle, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else {
-            RECT tr2 = { b_next.right + 12, area->top, area->right - 12, area->top + hdr_h };
+            RECT tr2 = { b_next.right + 12, area->top, b_mode.left - 8, area->top + hdr_h };
             DrawTextW(hdc, mtitle, -1, &tr2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        if (aw >= 680) {
-            SelectObject(hdc, rc->f_small);
-            SetTextColor(hdc, th->text_dim);
-            DrawTextW(hdc, L"+\u30DC\u30BF\u30F3 / \u30C0\u30D6\u30EB\u30AF\u30EA\u30C3\u30AF\u3067\u65B0\u898F\u4F5C\u6210",
-                      -1, &hint_r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
 
         SelectObject(hdc, of);
@@ -2265,7 +2329,7 @@ int cs_render_month_calendar(
             int ymd;
             RECT cell = { x0, y0, x1, y1 };
             RECT plus_rc = { x1 - 22, y0 + 3, x1 - 4, y0 + 20 };
-            int day_pages[64];
+            CsCalEntry entries[64];
             int day_cnt = 0;
             int chip_y, chip_h = 20, chip_gap = 2, i;
 
@@ -2334,7 +2398,7 @@ int cs_render_month_calendar(
                 }
             }
 
-            /* Small "+" new-note button on top-right of each cell */
+            /* Small "+" button on top-right of each cell */
             if (x1 - x0 >= 64) {
                 ob = SelectObject(hdc, plus_br);
                 op = SelectObject(hdc, chip_pen);
@@ -2348,15 +2412,15 @@ int cs_render_month_calendar(
                 hit_add(hits, &plus_rc, 11, ymd, L"");
             }
 
-            /* Notes placed on this date */
-            day_cnt = cs_calendar_collect_day_pages(st, indices, count, sort_mode, cy, cm, cd, day_pages, 64);
+            /* Schedules & notes placed on this date */
+            day_cnt = cs_calendar_collect_day_entries(st, indices, count, sort_mode, schedule_only,
+                                                      cy, cm, cd, entries, 64);
             chip_y = y0 + 24;
             for (i = 0; i < day_cnt; i++) {
                 int remaining = day_cnt - i;
                 int avail_h = (y1 - 4) - chip_y;
                 if (avail_h < chip_h) break;
                 if (remaining > 1 && avail_h < chip_h * 2 + chip_gap) {
-                    /* Overflow indicator: "+N 件" */
                     RECT mr = { x0 + 5, chip_y, x1 - 5, chip_y + 18 };
                     wchar_t mbuf[32];
                     _snwprintf(mbuf, 31, L"+%d\u4EF6...", remaining);
@@ -2369,33 +2433,74 @@ int cs_render_month_calendar(
                     break;
                 }
                 {
-                    int pidx = day_pages[i];
+                    const CsCalEntry *en = &entries[i];
+                    int pidx = en->page_idx;
                     const CsPage *pg = &st->pages[pidx];
                     int hov = (pidx == hover_page);
                     RECT cr = { x0 + 4, chip_y, x1 - 5, chip_y + chip_h };
-                    RECT tr = { cr.left + (pg->pinned ? 7 : 5), cr.top, cr.right - 4, cr.bottom };
-                    wchar_t lbl[CS_MAX_TITLE];
 
-                    ob = SelectObject(hdc, hov ? chip_hov_br : chip_br);
-                    op = SelectObject(hdc, hov ? chip_hov_pen : chip_pen);
-                    RoundRect(hdc, cr.left, cr.top, cr.right, cr.bottom, 5, 5);
-                    SelectObject(hdc, ob);
-                    SelectObject(hdc, op);
+                    if (en->is_event) {
+                        COLORREF bar_col = (en->kind == L'!') ? ev_dead_col
+                                         : (en->kind == L'@') ? ev_sched_col
+                                         : (en->kind == L'.') ? th->text_dim
+                                                              : ev_todo_col;
+                        COLORREF bg_ev = blend_rgb(th->card_bg, bar_col,
+                                                   (en->kind == L'.') ? 6 : (th->is_dark ? 22 : 13), 100);
+                        HBRUSH eb = CreateSolidBrush(hov ? th->card_hover : bg_ev);
+                        HPEN ep = CreatePen(PS_SOLID, 1, hov ? th->link : bar_col);
+                        HBRUSH bb = CreateSolidBrush(bar_col);
+                        RECT bar = { cr.left + 1, cr.top + 1, cr.left + 4, cr.bottom - 1 };
+                        RECT tr = { cr.left + 7, cr.top, cr.right - 4, cr.bottom };
+                        wchar_t disp[CS_MAX_TITLE + 8];
+                        wchar_t meta[64];
+                        const wchar_t *pfx = (en->kind == L'@') ? L"\u25CF "
+                                           : (en->kind == L'!') ? L"! "
+                                           : (en->kind == L'.') ? L"\u2611 "
+                                                                : L"\u2610 ";
 
-                    if (pg->pinned) {
-                        RECT pb = { cr.left + 1, cr.top + 2, cr.left + 4, cr.bottom - 2 };
-                        HBRUSH pbr = CreateSolidBrush(th->card_pin_bar);
-                        FillRect(hdc, &pb, pbr);
-                        DeleteObject(pbr);
+                        ob = SelectObject(hdc, eb);
+                        op = SelectObject(hdc, ep);
+                        RoundRect(hdc, cr.left, cr.top, cr.right, cr.bottom, 5, 5);
+                        FillRect(hdc, &bar, bb);
+                        SelectObject(hdc, ob);
+                        SelectObject(hdc, op);
+                        DeleteObject(eb);
+                        DeleteObject(ep);
+                        DeleteObject(bb);
+
+                        _snwprintf(disp, CS_MAX_TITLE + 7, L"%ls%ls", pfx, en->label);
+                        disp[CS_MAX_TITLE + 7] = L'\0';
+                        of = SelectObject(hdc, (en->kind == L'.' && rc->f_strike) ? rc->f_strike : rc->f_small);
+                        SetTextColor(hdc, (en->kind == L'.') ? th->text_dim : (hov ? th->link : th->text));
+                        DrawTextW(hdc, disp, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        SelectObject(hdc, of);
+
+                        _snwprintf(meta, 63, L"%llu:%lc", (unsigned long long)en->char_offset, en->kind);
+                        meta[63] = L'\0';
+                        hit_add(hits, &cr, 14, pidx, meta);
+                    } else {
+                        RECT tr = { cr.left + (pg->pinned ? 7 : 5), cr.top, cr.right - 4, cr.bottom };
+
+                        ob = SelectObject(hdc, hov ? chip_hov_br : chip_br);
+                        op = SelectObject(hdc, hov ? chip_hov_pen : chip_pen);
+                        RoundRect(hdc, cr.left, cr.top, cr.right, cr.bottom, 5, 5);
+                        SelectObject(hdc, ob);
+                        SelectObject(hdc, op);
+
+                        if (pg->pinned) {
+                            RECT pb = { cr.left + 1, cr.top + 2, cr.left + 4, cr.bottom - 2 };
+                            HBRUSH pbr = CreateSolidBrush(th->card_pin_bar);
+                            FillRect(hdc, &pb, pbr);
+                            DeleteObject(pbr);
+                        }
+
+                        of = SelectObject(hdc, rc->f_small);
+                        SetTextColor(hdc, hov ? th->link : th->text);
+                        DrawTextW(hdc, en->label, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        SelectObject(hdc, of);
+
+                        hit_add(hits, &cr, 0, pidx, L"");
                     }
-
-                    cal_format_chip_title(pg->title, lbl, CS_MAX_TITLE);
-                    of = SelectObject(hdc, rc->f_small);
-                    SetTextColor(hdc, hov ? th->link : th->text);
-                    DrawTextW(hdc, lbl, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                    SelectObject(hdc, of);
-
-                    hit_add(hits, &cr, 0, pidx, L"");
                 }
                 chip_y += chip_h + chip_gap;
             }

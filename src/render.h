@@ -107,19 +107,28 @@ int cs_render_title_list(
     int sort_mode,
     CsHitList *hits);
 
-/* Collect page indices belonging to a specific calendar date (YYYY, MM, DD) */
-int cs_calendar_collect_day_pages(
+typedef struct CsCalEntry {
+    int     is_event;        /* 1=howm schedule/TODO line, 0=normal note page */
+    int     page_idx;
+    wchar_t kind;            /* '@', '!', '+', '-', '~', '.', or 0 for normal note */
+    size_t  char_offset;     /* offset of '[' in page->body when is_event==1 */
+    wchar_t label[CS_MAX_TITLE];
+} CsCalEntry;
+
+/* Collect calendar entries (howm events + notes) belonging to a specific date (YYYY, MM, DD) */
+int cs_calendar_collect_day_entries(
     const CsStore *st,
     const int *indices,
     int count,
     int sort_mode,
+    int schedule_only,
     int year,
     int month,
     int day,
-    int *out_pages,
+    CsCalEntry *out_entries,
     int max_out);
 
-/* Draw full-screen monthly calendar view with notes placed on each day cell */
+/* Draw full-screen monthly calendar view with notes & schedules placed on each day cell */
 int cs_render_month_calendar(
     HDC hdc,
     const CsRenderCtx *rc,
@@ -131,6 +140,7 @@ int cs_render_month_calendar(
     int month,
     int hover_page,
     int sort_mode,
+    int schedule_only,
     CsHitList *hits);
 
 /* Draw Cosense-formatted page preview; returns total content height */

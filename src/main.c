@@ -182,6 +182,10 @@ enum {
     IDM_SRCH_HIST_CLEAR    = 2460,
     IDM_VIEW_CALENDAR      = 2461,
     IDM_CAL_NEW_HERE       = 2462,
+    IDM_CAL_ADD_SCHED      = 2463,
+    IDM_CAL_ADD_DEAD       = 2464,
+    IDM_CAL_ADD_TODO       = 2465,
+    IDM_CAL_TOGGLE_DONE    = 2466,
     IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
@@ -321,6 +325,7 @@ typedef struct App {
     int         home_list_mode;  /* 0=Card Grid, 1=Title List, 2=Month Calendar */
     int         cal_year;        /* Monthly calendar displayed year */
     int         cal_month;       /* Monthly calendar displayed month (1..12) */
+    int         cal_schedule_only; /* 1=show only howm schedules/TODOs on calendar */
     int         cur_page;        /* Active page index when on_home==0 */
     int         view_mode;       /* VIEW_SPLIT / VIEW_EDIT / VIEW_READ */
     int         sort_mode;
@@ -508,6 +513,7 @@ static void load_ini(wchar_t *notes_dir, size_t cap)
     if (g_app.sort_mode < 0 || g_app.sort_mode > 4) g_app.sort_mode = CS_SORT_UPDATED;
     g_app.home_list_mode = (int)GetPrivateProfileIntW(L"hopnote", L"HomeListMode", 0, ini);
     if (g_app.home_list_mode < 0 || g_app.home_list_mode > 2) g_app.home_list_mode = 0;
+    g_app.cal_schedule_only = GetPrivateProfileIntW(L"hopnote", L"CalScheduleOnly", 0, ini) ? 1 : 0;
     g_app.store.default_ext = (int)GetPrivateProfileIntW(L"hopnote", L"DefaultExt", CS_EXT_MD, ini);
     if (g_app.store.default_ext < 0 || g_app.store.default_ext > 2) g_app.store.default_ext = CS_EXT_MD;
     g_app.fmt_syntax = (int)GetPrivateProfileIntW(L"hopnote", L"FmtSyntax",
@@ -582,6 +588,7 @@ static void save_ini(void)
     WritePrivateProfileStringW(L"hopnote", L"SortMode", num, ini);
     _snwprintf(num, 15, L"%d", g_app.home_list_mode);
     WritePrivateProfileStringW(L"hopnote", L"HomeListMode", num, ini);
+    WritePrivateProfileStringW(L"hopnote", L"CalScheduleOnly", g_app.cal_schedule_only ? L"1" : L"0", ini);
     _snwprintf(num, 15, L"%d", g_app.store.default_ext);
     WritePrivateProfileStringW(L"hopnote", L"DefaultExt", num, ini);
     WritePrivateProfileStringW(L"hopnote", L"FmtSyntax", g_app.fmt_syntax ? L"1" : L"0", ini);
@@ -5467,28 +5474,161 @@ static void create_new_page_for_date(int ymd)
     }
 }
 
+static void add_schedule_for_date(int ymd, wchar_t kind)
+{
+    int y = ymd / 10000;
+    int m = (ymd / 100) % 100;
+    int d = ymd % 100;
+    wchar_t text[CS_MAX_TITLE];
+    wchar_t lbl[160], title[32], line[CS_MAX_TITLE + 32];
+    const wchar_t *kname = (kind == L'!') ? L"\u7DE0\u5207 (!)"
+                         : (kind == L'+') ? L"TODO (+)"
+                                          : L"\u4E88\u5B9A (@)";
+    int pidx;
+    if (y < 1970 || m < 1 || m > 12 || d < 1 || d > 31) return;
+    text[0] = L'\0';
+    _snwprintf(lbl, 159, L"%04d-%02d-%02d \u306E%ls (\u4F8B: 14:00 \u6253\u3061\u5408\u308F\u305B):", y, m, d, kname);
+    lbl[159] = L'\0';
+    if (!prompt_text_dialog_ex(g_app.hwnd, L"\u4E88\u5B9A\u30FBTODO \u3092\u8FFD\u52A0", lbl, text, CS_MAX_TITLE, 0, 0))
+        return;
+    {
+        wchar_t *s = text;
+        size_t len;
+        while (*s && iswspace(*s)) s++;
+        if (s != text) memmove(text, s, (wcslen(s) + 1) * sizeof(wchar_t));
+        len = wcslen(text);
+        while (len > 0 && iswspace(text[len - 1])) text[--len] = L'\0';
+        if (!text[0]) return;
+    }
+
+    _snwprintf(title, 31, L"%04d-%02d-%02d", y, m, d);
+    title[31] = L'\0';
+    _snwprintf(line, CS_MAX_TITLE + 31, L"[%04d-%02d-%02d]%lc %ls", y, m, d, kind, text);
+    line[CS_MAX_TITLE + 31] = L'\0';
+
+    pidx = cs_store_find(&g_app.store, title);
+    if (pidx < 0) {
+        pidx = cs_store_create_or_open(&g_app.store, title, line);
+        if (pidx >= 0) {
+            db_cache_record_save(&g_app.db, &g_app.store.pages[pidx], NULL);
+            refresh_tree();
+        }
+    } else {
+        const wchar_t *old_b = g_app.store.pages[pidx].body ? g_app.store.pages[pidx].body : title;
+        size_t olen = wcslen(old_b);
+        size_t llen = wcslen(line);
+        int need_nl = (olen > 0 && old_b[olen - 1] != L'\n');
+        wchar_t *nb = (wchar_t *)malloc((olen + llen + 8) * sizeof(wchar_t));
+        if (nb) {
+            wchar_t *old_copy = _wcsdup(old_b);
+            memcpy(nb, old_b, olen * sizeof(wchar_t));
+            if (need_nl) {
+                nb[olen++] = L'\r';
+                nb[olen++] = L'\n';
+            }
+            memcpy(nb + olen, line, (llen + 1) * sizeof(wchar_t));
+            cs_store_save_page(&g_app.store, pidx, nb);
+            db_cache_record_save(&g_app.db, &g_app.store.pages[pidx], old_copy);
+            free(old_copy);
+            free(nb);
+        }
+    }
+    refresh_query();
+    InvalidateRect(g_app.hwnd, &g_app.rc_grid, FALSE);
+}
+
+static void toggle_calendar_event_done(int pidx, size_t char_offset)
+{
+    CsPage *pg;
+    wchar_t *nb, *old_copy;
+    size_t blen;
+    if (pidx < 0 || pidx >= g_app.store.count) return;
+    pg = &g_app.store.pages[pidx];
+    if (!pg->body) return;
+    blen = wcslen(pg->body);
+    if (char_offset + 12 >= blen) return;
+    if (pg->body[char_offset] != L'[' || pg->body[char_offset + 11] != L']') return;
+    nb = _wcsdup(pg->body);
+    old_copy = _wcsdup(pg->body);
+    if (!nb) { free(old_copy); return; }
+    nb[char_offset + 12] = (nb[char_offset + 12] == L'.') ? L'@' : L'.';
+    cs_store_save_page(&g_app.store, pidx, nb);
+    db_cache_record_save(&g_app.db, &g_app.store.pages[pidx], old_copy);
+    free(nb);
+    free(old_copy);
+    refresh_query();
+    InvalidateRect(g_app.hwnd, &g_app.rc_grid, FALSE);
+}
+
+static void show_calendar_add_menu(int ymd, int sx, int sy)
+{
+    int y = ymd / 10000;
+    int m = (ymd / 100) % 100;
+    int d = ymd % 100;
+    HMENU hm = CreatePopupMenu();
+    wchar_t l1[96], l2[96], l3[96], l4[96];
+    int cmd;
+    if (!hm) return;
+    _snwprintf(l1, 95, L"\u25CF \u4E88\u5B9A\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]@)...", y, m, d); l1[95] = L'\0';
+    _snwprintf(l2, 95, L"! \u7DE0\u5207\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]!)...", y, m, d); l2[95] = L'\0';
+    _snwprintf(l3, 95, L"\u2610 TODO\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]+)...", y, m, d); l3[95] = L'\0';
+    _snwprintf(l4, 95, L"+ %04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u3092\u4F5C\u6210...", y, m, d); l4[95] = L'\0';
+    AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_SCHED, l1);
+    AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_DEAD,  l2);
+    AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_TODO,  l3);
+    AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hm, MF_STRING, IDM_CAL_NEW_HERE,  l4);
+
+    SetForegroundWindow(g_app.hwnd);
+    cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, sx, sy, 0, g_app.hwnd, NULL);
+    PostMessageW(g_app.hwnd, WM_NULL, 0, 0);
+    DestroyMenu(hm);
+
+    if (cmd == IDM_CAL_ADD_SCHED)      add_schedule_for_date(ymd, L'@');
+    else if (cmd == IDM_CAL_ADD_DEAD)  add_schedule_for_date(ymd, L'!');
+    else if (cmd == IDM_CAL_ADD_TODO)  add_schedule_for_date(ymd, L'+');
+    else if (cmd == IDM_CAL_NEW_HERE)  create_new_page_for_date(ymd);
+}
+
 static void show_calendar_day_menu(int ymd, int sx, int sy)
 {
     int y = ymd / 10000;
     int m = (ymd / 100) % 100;
     int d = ymd % 100;
-    int pages[64];
-    int cnt = cs_calendar_collect_day_pages(&g_app.store, g_app.query_idx, g_app.query_cnt,
-                                            g_app.sort_mode, y, m, d, pages, 64);
+    CsCalEntry entries[64];
+    int cnt = cs_calendar_collect_day_entries(&g_app.store, g_app.query_idx, g_app.query_cnt,
+                                              g_app.sort_mode, g_app.cal_schedule_only,
+                                              y, m, d, entries, 64);
     HMENU hm = CreatePopupMenu();
-    wchar_t new_lbl[96];
+    wchar_t new_lbl[96], sch_lbl[96], dead_lbl[96], todo_lbl[96];
     int i, cmd;
     if (!hm) return;
 
     for (i = 0; i < cnt; i++) {
-        wchar_t esc[520];
-        escape_menu_text(g_app.store.pages[pages[i]].title, esc, 520);
-        AppendMenuW(hm, MF_STRING, (UINT_PTR)(IDM_CAL_DAY_BASE + i), esc);
+        wchar_t esc[520], item_lbl[540];
+        escape_menu_text(entries[i].label, esc, 520);
+        if (entries[i].is_event) {
+            const wchar_t *pfx = (entries[i].kind == L'@') ? L"\u25CF "
+                               : (entries[i].kind == L'!') ? L"! "
+                               : (entries[i].kind == L'.') ? L"\u2611 "
+                                                           : L"\u2610 ";
+            _snwprintf(item_lbl, 539, L"%ls%ls", pfx, esc);
+            item_lbl[539] = L'\0';
+        } else {
+            wcsncpy(item_lbl, esc, 539);
+            item_lbl[539] = L'\0';
+        }
+        AppendMenuW(hm, MF_STRING, (UINT_PTR)(IDM_CAL_DAY_BASE + i), item_lbl);
     }
     if (cnt > 0) AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
-    _snwprintf(new_lbl, 95, L"+ %04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u3092\u4F5C\u6210...", y, m, d);
-    new_lbl[95] = L'\0';
-    AppendMenuW(hm, MF_STRING, IDM_CAL_NEW_HERE, new_lbl);
+    _snwprintf(sch_lbl,  95, L"\u25CF \u4E88\u5B9A\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]@)...", y, m, d); sch_lbl[95] = L'\0';
+    _snwprintf(dead_lbl, 95, L"! \u7DE0\u5207\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]!)...", y, m, d); dead_lbl[95] = L'\0';
+    _snwprintf(todo_lbl, 95, L"\u2610 TODO\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]+)...", y, m, d); todo_lbl[95] = L'\0';
+    _snwprintf(new_lbl,  95, L"+ %04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u3092\u4F5C\u6210...", y, m, d); new_lbl[95] = L'\0';
+    AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_SCHED, sch_lbl);
+    AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_DEAD,  dead_lbl);
+    AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_TODO,  todo_lbl);
+    AppendMenuW(hm, MF_STRING, IDM_CAL_NEW_HERE,  new_lbl);
 
     SetForegroundWindow(g_app.hwnd);
     cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, sx, sy, 0, g_app.hwnd, NULL);
@@ -5496,9 +5636,15 @@ static void show_calendar_day_menu(int ymd, int sx, int sy)
     DestroyMenu(hm);
 
     if (cmd >= IDM_CAL_DAY_BASE && cmd < IDM_CAL_DAY_BASE + cnt) {
-        int pidx = pages[cmd - IDM_CAL_DAY_BASE];
+        int pidx = entries[cmd - IDM_CAL_DAY_BASE].page_idx;
         if (GetKeyState(VK_SHIFT) & 0x8000) open_page_in_external_editor(pidx);
         else open_page_by_index(pidx, 1);
+    } else if (cmd == IDM_CAL_ADD_SCHED) {
+        add_schedule_for_date(ymd, L'@');
+    } else if (cmd == IDM_CAL_ADD_DEAD) {
+        add_schedule_for_date(ymd, L'!');
+    } else if (cmd == IDM_CAL_ADD_TODO) {
+        add_schedule_for_date(ymd, L'+');
     } else if (cmd == IDM_CAL_NEW_HERE) {
         create_new_page_for_date(ymd);
     }
@@ -6443,7 +6589,7 @@ static void paint_main(HWND hwnd)
                 hMem, &g_app.rctx, &g_app.store,
                 g_app.query_idx, g_app.query_cnt,
                 &g_app.rc_grid, g_app.cal_year, g_app.cal_month,
-                g_app.grid_hover_page, g_app.sort_mode, &g_app.grid_hits);
+                g_app.grid_hover_page, g_app.sort_mode, g_app.cal_schedule_only, &g_app.grid_hits);
         } else if (g_app.home_list_mode == 1) {
             g_app.grid_content_h = cs_render_title_list(
                 hMem, &g_app.rctx, &g_app.store,
@@ -8153,12 +8299,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (g_app.on_home) {
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
             int kind = (hi >= 0) ? g_app.grid_hits.items[hi].kind : -1;
-            int hp = (hi >= 0 && kind == 0) ? g_app.grid_hits.items[hi].page_idx : -1;
+            int hp = (hi >= 0 && (kind == 0 || kind == 14)) ? g_app.grid_hits.items[hi].page_idx : -1;
             if (hp != g_app.grid_hover_page) {
                 g_app.grid_hover_page = hp;
                 InvalidateRect(hwnd, &g_app.rc_grid, FALSE);
             }
-            SetCursor(LoadCursorW(NULL, (kind == 0 || kind == 10 || kind == 11 || kind == 13) ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(NULL, (kind == 0 || kind == 10 || kind == 11 || kind == 13 || kind == 14) ? IDC_HAND : IDC_ARROW));
         } else {
             if (PtInRect(&g_app.rc_hops, pt)) {
                 int hi = cs_hit_test(&g_app.hops_hits, x, y);
@@ -8187,7 +8333,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (g_app.on_home && g_app.home_list_mode == 2 && PtInRect(&g_app.rc_grid, pt)) {
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
             if (hi >= 0 && g_app.grid_hits.items[hi].kind == 12) {
-                create_new_page_for_date(g_app.grid_hits.items[hi].page_idx);
+                if (g_app.cal_schedule_only)
+                    add_schedule_for_date(g_app.grid_hits.items[hi].page_idx, L'@');
+                else
+                    create_new_page_for_date(g_app.grid_hits.items[hi].page_idx);
                 return 0;
             }
         }
@@ -8217,15 +8366,23 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
             if (hi >= 0) {
                 const CsHitItem *it = &g_app.grid_hits.items[hi];
-                if (it->kind == 0) {
+                if (it->kind == 0 || it->kind == 14) {
                     if (GetKeyState(VK_SHIFT) & 0x8000)
                         open_page_in_external_editor(it->page_idx);
                     else
                         open_page_by_index(it->page_idx, 1);
                 } else if (it->kind == 10) {
-                    calendar_shift_month(it->page_idx);
+                    if (it->page_idx == 2) {
+                        g_app.cal_schedule_only = !g_app.cal_schedule_only;
+                        save_ini();
+                        InvalidateRect(hwnd, &g_app.rc_grid, FALSE);
+                    } else {
+                        calendar_shift_month(it->page_idx);
+                    }
                 } else if (it->kind == 11) {
-                    create_new_page_for_date(it->page_idx);
+                    POINT sp = { x, y };
+                    ClientToScreen(hwnd, &sp);
+                    show_calendar_add_menu(it->page_idx, sp.x, sp.y);
                 } else if (it->kind == 13) {
                     POINT sp = { x, y };
                     ClientToScreen(hwnd, &sp);
@@ -8267,7 +8424,37 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         int y = (short)HIWORD(lParam);
         if (g_app.on_home) {
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
-            if (hi >= 0 && g_app.grid_hits.items[hi].kind == 12) {
+            if (hi >= 0 && g_app.grid_hits.items[hi].kind == 14) {
+                int pidx = g_app.grid_hits.items[hi].page_idx;
+                unsigned long long off_u = 0;
+                wchar_t ek = L'@';
+                const wchar_t *colon = wcschr(g_app.grid_hits.items[hi].target, L':');
+                if (colon) {
+                    off_u = _wcstoui64(g_app.grid_hits.items[hi].target, NULL, 10);
+                    if (colon[1]) ek = colon[1];
+                }
+                {
+                    HMENU hm = CreatePopupMenu();
+                    POINT pt = { x, y };
+                    int cmd;
+                    ClientToScreen(hwnd, &pt);
+                    AppendMenuW(hm, MF_STRING, IDM_CAL_TOGGLE_DONE,
+                                (ek == L'.') ? L"\u672A\u5B8C\u4E86\u306B\u623B\u3059 (@)" : L"\u5B8C\u4E86\u306B\u3059\u308B (.)");
+                    AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+                    AppendMenuW(hm, MF_STRING, IDM_CTX_OPEN, L"\u5143\u306E\u30E1\u30E2\u3092\u958B\u304F");
+                    AppendMenuW(hm, MF_STRING, IDM_CTX_EXT_ED, L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F");
+                    SetForegroundWindow(hwnd);
+                    cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+                    PostMessageW(hwnd, WM_NULL, 0, 0);
+                    DestroyMenu(hm);
+                    if (cmd == IDM_CAL_TOGGLE_DONE)
+                        toggle_calendar_event_done(pidx, (size_t)off_u);
+                    else if (cmd == IDM_CTX_OPEN)
+                        open_page_by_index(pidx, 1);
+                    else if (cmd == IDM_CTX_EXT_ED)
+                        open_page_in_external_editor(pidx);
+                }
+            } else if (hi >= 0 && g_app.grid_hits.items[hi].kind == 12) {
                 POINT sp = { x, y };
                 ClientToScreen(hwnd, &sp);
                 show_calendar_day_menu(g_app.grid_hits.items[hi].page_idx, sp.x, sp.y);
