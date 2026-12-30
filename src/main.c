@@ -193,6 +193,7 @@ enum {
     IDM_PROJ_CLEAN_UNUSED_IMAGES = 2470,
     IDM_LANG_JA            = 2471,
     IDM_LANG_EN            = 2472,
+    IDM_HELP_ABOUT         = 2473,
     IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
@@ -7511,6 +7512,8 @@ static HMENU create_main_menubar(void)
 
     AppendMenuW(hHelp, MF_STRING, IDM_HELP_KEYS,      TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 (\u30E2\u30FC\u30C9\u30EC\u30B9)(&K)\tF1", L"Syntax Cheatsheet (Modeless)(&K)\tF1"));
     AppendMenuW(hHelp, MF_STRING, IDM_HELP_OPEN_PROJ, TR(L"help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8 (\u30AC\u30A4\u30C9) \u3092\u958B\u304F(&P)", L"Open help Project (Guide)(&P)"));
+    AppendMenuW(hHelp, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_ABOUT,     TR(L"\u30D0\u30FC\u30B8\u30E7\u30F3\u60C5\u5831(&A)...", L"About HopNote(&A)..."));
 
     AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hFile, TR(L"\u30D5\u30A1\u30A4\u30EB(&F)", L"File(&F)"));
     AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hEdit, TR(L"\u7DE8\u96C6(&E)", L"Edit(&E)"));
@@ -8575,6 +8578,24 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_HELP_KEYS:
             show_cheatsheet_window();
             break;
+        case IDM_HELP_ABOUT: {
+            wchar_t msg[512];
+            _snwprintf(msg, 511,
+                TR(L"HopNote %ls\n"
+                   L"\u30D3\u30EB\u30C9\u65E5\u6642: %ls\n\n"
+                   L"Win32 \u30CD\u30A4\u30C6\u30A3\u30D6 (Pure C / GDI / SQLite FTS5)\n"
+                   L"2\u30DB\u30C3\u30D7\u30EA\u30F3\u30AF\u5BFE\u5FDC \u8D85\u8EFD\u91CF\u30ED\u30FC\u30AB\u30EB\u30E1\u30E2\u74B0\u5883\n\n"
+                   L"https://github.com/ppxbpfiles/hopnote",
+                   L"HopNote %ls\n"
+                   L"Build Date: %ls\n\n"
+                   L"Win32 Native (Pure C / GDI / SQLite FTS5)\n"
+                   L"Ultra-lightweight Local 2-Hop Card Note Environment\n\n"
+                   L"https://github.com/ppxbpfiles/hopnote"),
+                HN_W(HOPNOTE_VERSION), HN_W(HOPNOTE_BUILD_DATE));
+            msg[511] = L'\0';
+            MessageBoxW(hwnd, msg, TR(L"HopNote \u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u60C5\u5831", L"About HopNote"), MB_OK | MB_ICONINFORMATION);
+            break;
+        }
         case IDM_HELP_OPEN_PROJ: {
             wchar_t exe_dir[MAX_PATH * 2], help_dir[MAX_PATH * 2];
             get_exe_dir(exe_dir, MAX_PATH * 2);
