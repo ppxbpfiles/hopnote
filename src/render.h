@@ -107,6 +107,32 @@ int cs_render_title_list(
     int sort_mode,
     CsHitList *hits);
 
+/* Collect page indices belonging to a specific calendar date (YYYY, MM, DD) */
+int cs_calendar_collect_day_pages(
+    const CsStore *st,
+    const int *indices,
+    int count,
+    int sort_mode,
+    int year,
+    int month,
+    int day,
+    int *out_pages,
+    int max_out);
+
+/* Draw full-screen monthly calendar view with notes placed on each day cell */
+int cs_render_month_calendar(
+    HDC hdc,
+    const CsRenderCtx *rc,
+    const CsStore *st,
+    const int *indices,
+    int count,
+    const RECT *area,
+    int year,
+    int month,
+    int hover_page,
+    int sort_mode,
+    CsHitList *hits);
+
 /* Draw Cosense-formatted page preview; returns total content height */
 int cs_render_preview(
     HDC hdc,

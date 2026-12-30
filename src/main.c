@@ -68,6 +68,7 @@ enum {
     IDC_BTN_HELP     = 1024,
     IDC_BTN_SRCH_CLR = 1025,
     IDC_BTN_SRCH_HIST = 1026,
+    IDC_BTN_CALENDAR  = 1027,
     IDC_CMB_PROJ   = 1014,
     IDC_BTN_VIEW   = 1007,
     IDC_BTN_PIN    = 1008,
@@ -179,6 +180,9 @@ enum {
     IDM_SRCH_HIST_BASE     = 2400,
     IDM_SRCH_HIST_DEL_BASE = 2430,
     IDM_SRCH_HIST_CLEAR    = 2460,
+    IDM_VIEW_CALENDAR      = 2461,
+    IDM_CAL_NEW_HERE       = 2462,
+    IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
     IDM_VIEW_TREE   = 2057,
@@ -263,7 +267,7 @@ typedef struct ProjectEntry {
 
 typedef struct App {
     HWND        hwnd;
-    HWND        h_proj, h_tree_btn, h_home, h_back, h_fwd, h_srch, h_srch_clr, h_srch_hist, h_sort, h_list_btn, h_new, h_img, h_grep, h_filer, h_howm, h_clip_btn, h_pad_btn, h_view, h_pin, h_theme, h_help_btn, h_status;
+    HWND        h_proj, h_tree_btn, h_home, h_back, h_fwd, h_srch, h_srch_clr, h_srch_hist, h_sort, h_list_btn, h_cal_btn, h_new, h_img, h_grep, h_filer, h_howm, h_clip_btn, h_pad_btn, h_view, h_pin, h_theme, h_help_btn, h_status;
     HWND        h_tt;
     HWND        h_tree;
     HIMAGELIST  h_tree_iml;
@@ -314,7 +318,9 @@ typedef struct App {
     int          cur_proj;
 
     int         on_home;         /* 1=Card Grid Home, 0=Page View */
-    int         home_list_mode;  /* 0=Card Grid, 1=Title List */
+    int         home_list_mode;  /* 0=Card Grid, 1=Title List, 2=Month Calendar */
+    int         cal_year;        /* Monthly calendar displayed year */
+    int         cal_month;       /* Monthly calendar displayed month (1..12) */
     int         cur_page;        /* Active page index when on_home==0 */
     int         view_mode;       /* VIEW_SPLIT / VIEW_EDIT / VIEW_READ */
     int         sort_mode;
@@ -500,7 +506,8 @@ static void load_ini(wchar_t *notes_dir, size_t cap)
     if (g_app.view_mode < 0 || g_app.view_mode > 2) g_app.view_mode = VIEW_READ;
     g_app.sort_mode = (int)GetPrivateProfileIntW(L"hopnote", L"SortMode", CS_SORT_UPDATED, ini);
     if (g_app.sort_mode < 0 || g_app.sort_mode > 4) g_app.sort_mode = CS_SORT_UPDATED;
-    g_app.home_list_mode = GetPrivateProfileIntW(L"hopnote", L"HomeListMode", 0, ini) ? 1 : 0;
+    g_app.home_list_mode = (int)GetPrivateProfileIntW(L"hopnote", L"HomeListMode", 0, ini);
+    if (g_app.home_list_mode < 0 || g_app.home_list_mode > 2) g_app.home_list_mode = 0;
     g_app.store.default_ext = (int)GetPrivateProfileIntW(L"hopnote", L"DefaultExt", CS_EXT_MD, ini);
     if (g_app.store.default_ext < 0 || g_app.store.default_ext > 2) g_app.store.default_ext = CS_EXT_MD;
     g_app.fmt_syntax = (int)GetPrivateProfileIntW(L"hopnote", L"FmtSyntax",
@@ -573,7 +580,8 @@ static void save_ini(void)
     WritePrivateProfileStringW(L"hopnote", L"ViewMode", num, ini);
     _snwprintf(num, 15, L"%d", g_app.sort_mode);
     WritePrivateProfileStringW(L"hopnote", L"SortMode", num, ini);
-    WritePrivateProfileStringW(L"hopnote", L"HomeListMode", g_app.home_list_mode ? L"1" : L"0", ini);
+    _snwprintf(num, 15, L"%d", g_app.home_list_mode);
+    WritePrivateProfileStringW(L"hopnote", L"HomeListMode", num, ini);
     _snwprintf(num, 15, L"%d", g_app.store.default_ext);
     WritePrivateProfileStringW(L"hopnote", L"DefaultExt", num, ini);
     WritePrivateProfileStringW(L"hopnote", L"FmtSyntax", g_app.fmt_syntax ? L"1" : L"0", ini);
@@ -4054,8 +4062,9 @@ static void update_menu_checks(void)
                           MF_BYCOMMAND | (g_app.theme_id == ti ? MF_CHECKED : MF_UNCHECKED));
         }
     }
-    CheckMenuItem(g_app.h_menubar, IDM_VIEW_TREE,  MF_BYCOMMAND | (g_app.show_tree ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(g_app.h_menubar, IDM_VIEW_HOMELIST, MF_BYCOMMAND | (g_app.home_list_mode ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_app.h_menubar, IDM_VIEW_TREE,     MF_BYCOMMAND | (g_app.show_tree ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_app.h_menubar, IDM_VIEW_HOMELIST, MF_BYCOMMAND | (g_app.home_list_mode == 1 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_app.h_menubar, IDM_VIEW_CALENDAR, MF_BYCOMMAND | (g_app.home_list_mode == 2 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_VIEW_BEVEL, MF_BYCOMMAND | (g_app.bevel_style ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_CLIP_WATCH, MF_BYCOMMAND | (g_app.clip_watch ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_TRAY_MIN,   MF_BYCOMMAND | (g_app.tray_minimize ? MF_CHECKED : MF_UNCHECKED));
@@ -4991,13 +5000,29 @@ static void draw_toolbar_icon_button(const DRAWITEMSTRUCT *dis)
             MoveToEx(hdc, cx - 3, cy + 2, NULL); LineTo(hdc, cx + 3, cy - 2);
         }
     } else if (id == IDC_BTN_HOMELIST) {
-        HPEN lp = CreatePen(PS_SOLID, 2, g_app.home_list_mode ? g_app.rctx.th.link : fg);
+        HPEN lp = CreatePen(PS_SOLID, 2, (g_app.home_list_mode == 1) ? g_app.rctx.th.link : fg);
         SelectObject(hdc, lp);
         MoveToEx(hdc, cx - 5, cy - 4, NULL); LineTo(hdc, cx + 6, cy - 4);
         MoveToEx(hdc, cx - 5, cy,     NULL); LineTo(hdc, cx + 6, cy);
         MoveToEx(hdc, cx - 5, cy + 4, NULL); LineTo(hdc, cx + 6, cy + 4);
         SelectObject(hdc, hpen);
         DeleteObject(lp);
+    } else if (id == IDC_BTN_CALENDAR) {
+        COLORREF cc = pressed ? RGB(255, 255, 255) : ((g_app.home_list_mode == 2) ? g_app.rctx.th.link : fg);
+        HPEN cp = CreatePen(PS_SOLID, 1, cc);
+        HBRUSH cb = CreateSolidBrush(cc);
+        RECT topbar = { cx - 6, cy - 5, cx + 7, cy - 2 };
+        SelectObject(hdc, cp);
+        Rectangle(hdc, cx - 6, cy - 5, cx + 7, cy + 6);
+        FillRect(hdc, &topbar, cb);
+        MoveToEx(hdc, cx - 3, cy - 7, NULL); LineTo(hdc, cx - 3, cy - 4);
+        MoveToEx(hdc, cx + 3, cy - 7, NULL); LineTo(hdc, cx + 3, cy - 4);
+        MoveToEx(hdc, cx - 2, cy - 2, NULL); LineTo(hdc, cx - 2, cy + 6);
+        MoveToEx(hdc, cx + 2, cy - 2, NULL); LineTo(hdc, cx + 2, cy + 6);
+        MoveToEx(hdc, cx - 6, cy + 2, NULL); LineTo(hdc, cx + 7, cy + 2);
+        SelectObject(hdc, hpen);
+        DeleteObject(cp);
+        DeleteObject(cb);
     } else if (id == IDC_BTN_PIN) {
         int pinned = (!g_app.on_home && g_app.cur_page >= 0 &&
                       g_app.cur_page < g_app.store.count && g_app.store.pages[g_app.cur_page].pinned);
@@ -5393,6 +5418,89 @@ static void open_page_by_title(const wchar_t *title, int push_hist)
                 SendMessageW(g_app.h_editor, EM_SETSEL, (WPARAM)elen, (LPARAM)elen);
             }
         }
+    }
+}
+
+static void calendar_ensure_ym(void)
+{
+    if (g_app.cal_year < 1970 || g_app.cal_month < 1 || g_app.cal_month > 12) {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        g_app.cal_year  = st.wYear;
+        g_app.cal_month = st.wMonth;
+    }
+}
+
+static void calendar_shift_month(int delta)
+{
+    calendar_ensure_ym();
+    if (delta == 0) {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        g_app.cal_year  = st.wYear;
+        g_app.cal_month = st.wMonth;
+    } else {
+        g_app.cal_month += delta;
+        while (g_app.cal_month < 1)  { g_app.cal_month += 12; g_app.cal_year--; }
+        while (g_app.cal_month > 12) { g_app.cal_month -= 12; g_app.cal_year++; }
+    }
+    g_app.grid_hover_page = -1;
+    InvalidateRect(g_app.hwnd, &g_app.rc_grid, FALSE);
+}
+
+static void create_new_page_for_date(int ymd)
+{
+    int y = ymd / 10000;
+    int m = (ymd / 100) % 100;
+    int d = ymd % 100;
+    wchar_t title[CS_MAX_TITLE], lbl[128];
+    if (y < 1970 || m < 1 || m > 12 || d < 1 || d > 31) return;
+    _snwprintf(title, CS_MAX_TITLE - 1, L"%04d-%02d-%02d ", y, m, d);
+    title[CS_MAX_TITLE - 1] = L'\0';
+    _snwprintf(lbl, 127, L"%04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u30BF\u30A4\u30C8\u30EB (\u305D\u306E\u307E\u307E OK \u3067\u65E5\u4ED8\u30E1\u30E2\u4F5C\u6210):", y, m, d);
+    lbl[127] = L'\0';
+    if (prompt_text_dialog_ex(g_app.hwnd, L"\u30AB\u30EC\u30F3\u30C0\u30FC\u304B\u3089\u65B0\u898F\u4F5C\u6210", lbl, title, CS_MAX_TITLE, 0, 1)) {
+        size_t len = wcslen(title);
+        while (len > 0 && iswspace(title[len - 1])) title[--len] = L'\0';
+        if (title[0])
+            open_page_by_title(title, 1);
+    }
+}
+
+static void show_calendar_day_menu(int ymd, int sx, int sy)
+{
+    int y = ymd / 10000;
+    int m = (ymd / 100) % 100;
+    int d = ymd % 100;
+    int pages[64];
+    int cnt = cs_calendar_collect_day_pages(&g_app.store, g_app.query_idx, g_app.query_cnt,
+                                            g_app.sort_mode, y, m, d, pages, 64);
+    HMENU hm = CreatePopupMenu();
+    wchar_t new_lbl[96];
+    int i, cmd;
+    if (!hm) return;
+
+    for (i = 0; i < cnt; i++) {
+        wchar_t esc[520];
+        escape_menu_text(g_app.store.pages[pages[i]].title, esc, 520);
+        AppendMenuW(hm, MF_STRING, (UINT_PTR)(IDM_CAL_DAY_BASE + i), esc);
+    }
+    if (cnt > 0) AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+    _snwprintf(new_lbl, 95, L"+ %04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u3092\u4F5C\u6210...", y, m, d);
+    new_lbl[95] = L'\0';
+    AppendMenuW(hm, MF_STRING, IDM_CAL_NEW_HERE, new_lbl);
+
+    SetForegroundWindow(g_app.hwnd);
+    cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, sx, sy, 0, g_app.hwnd, NULL);
+    PostMessageW(g_app.hwnd, WM_NULL, 0, 0);
+    DestroyMenu(hm);
+
+    if (cmd >= IDM_CAL_DAY_BASE && cmd < IDM_CAL_DAY_BASE + cnt) {
+        int pidx = pages[cmd - IDM_CAL_DAY_BASE];
+        if (GetKeyState(VK_SHIFT) & 0x8000) open_page_in_external_editor(pidx);
+        else open_page_by_index(pidx, 1);
+    } else if (cmd == IDM_CAL_NEW_HERE) {
+        create_new_page_for_date(ymd);
     }
 }
 
@@ -6173,7 +6281,7 @@ static void layout_controls(void)
     MoveWindow(g_app.h_pad_btn,  x, y, 28, 22, TRUE);   x += 34;
 
     {
-        int right_w = 98 + 31 + 31 + 31 + 31 + 31 + 12;
+        int right_w = 98 + 31 + 31 + 31 + 31 + 31 + 31 + 12;
         int srch_btns_w = 20 + 2 + 20 + 2;
         int srch_w = cw - x - right_w - srch_btns_w;
         if (srch_w < 70) srch_w = 70;
@@ -6184,6 +6292,7 @@ static void layout_controls(void)
 
     MoveWindow(g_app.h_sort,     x, y, 94, 140, TRUE); x += 98;
     MoveWindow(g_app.h_list_btn, x, y, 28, 22, TRUE);  x += 31;
+    MoveWindow(g_app.h_cal_btn,  x, y, 28, 22, TRUE);  x += 31;
     MoveWindow(g_app.h_view,     x, y, 28, 22, TRUE);  x += 31;
     MoveWindow(g_app.h_pin,      x, y, 28, 22, TRUE);  x += 31;
     MoveWindow(g_app.h_theme,    x, y, 28, 22, TRUE);  x += 31;
@@ -6328,7 +6437,14 @@ static void paint_main(HWND hwnd)
     if (g_app.on_home) {
         int sav = SaveDC(hMem);
         IntersectClipRect(hMem, g_app.rc_grid.left, g_app.rc_grid.top, g_app.rc_grid.right, g_app.rc_grid.bottom);
-        if (g_app.home_list_mode) {
+        if (g_app.home_list_mode == 2) {
+            calendar_ensure_ym();
+            g_app.grid_content_h = cs_render_month_calendar(
+                hMem, &g_app.rctx, &g_app.store,
+                g_app.query_idx, g_app.query_cnt,
+                &g_app.rc_grid, g_app.cal_year, g_app.cal_month,
+                g_app.grid_hover_page, g_app.sort_mode, &g_app.grid_hits);
+        } else if (g_app.home_list_mode == 1) {
             g_app.grid_content_h = cs_render_title_list(
                 hMem, &g_app.rctx, &g_app.store,
                 g_app.query_idx, g_app.query_cnt,
@@ -6946,6 +7062,7 @@ static HMENU create_main_menubar(void)
 
     AppendMenuW(hView, MF_STRING, IDM_VIEW_HOME,   L"\u30DB\u30FC\u30E0 (\u30AB\u30FC\u30C9\u4E00\u89A7)(&H)\tEsc");
     AppendMenuW(hView, MF_STRING, IDM_VIEW_HOMELIST, L"\u30DB\u30FC\u30E0: \u30BF\u30A4\u30C8\u30EB\u4E00\u89A7\u8868\u793A(&I)");
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_CALENDAR, L"\u30DB\u30FC\u30E0: \u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A(&K)");
     AppendMenuW(hView, MF_STRING, IDM_VIEW_TREE,   L"\u30C4\u30EA\u30FC\u30DA\u30A4\u30F3\u3092\u8868\u793A(&L)\tCtrl+Shift+L");
     AppendMenuW(hView, MF_STRING, IDM_VIEW_HOWM,   L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0)(&T)...\tCtrl+Shift+T");
     AppendMenuW(hView, MF_STRING, IDM_VIEW_PAD,    L"\u7D19\u675F\u4ED8\u7B8B (\u30D1\u30E9\u30D1\u30E9\u30E1\u30E2)(&P)...\tCtrl+Shift+P");
@@ -7050,6 +7167,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         g_app.h_srch_hist = CreateWindowW(L"BUTTON", L"\u25BE", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_SRCH_HIST, hi, NULL);
         g_app.h_sort  = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, hwnd, (HMENU)IDC_CMB_SORT, hi, NULL);
         g_app.h_list_btn = CreateWindowW(L"BUTTON", L"\u4E00\u89A7", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_HOMELIST, hi, NULL);
+        g_app.h_cal_btn  = CreateWindowW(L"BUTTON", L"\u66A6", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_CALENDAR, hi, NULL);
         g_app.h_view  = CreateWindowW(L"BUTTON", L"\u5206\u5272", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_VIEW, hi, NULL);
         g_app.h_pin   = CreateWindowW(L"BUTTON", L"\u2606", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_PIN, hi, NULL);
         g_app.h_theme = CreateWindowW(L"BUTTON", L"\u6697", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_THEME, hi, NULL);
@@ -7134,7 +7252,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
         {
             HWND ctrls[] = { g_app.h_proj, g_app.h_tree_btn, g_app.h_home, g_app.h_back, g_app.h_fwd, g_app.h_new, g_app.h_grep, g_app.h_filer, g_app.h_howm, g_app.h_clip_btn, g_app.h_pad_btn,
-                             g_app.h_srch, g_app.h_srch_clr, g_app.h_srch_hist, g_app.h_sort, g_app.h_list_btn, g_app.h_view, g_app.h_pin, g_app.h_theme, g_app.h_ac_list };
+                             g_app.h_srch, g_app.h_srch_clr, g_app.h_srch_hist, g_app.h_sort, g_app.h_list_btn, g_app.h_cal_btn, g_app.h_view, g_app.h_pin, g_app.h_theme, g_app.h_ac_list };
             int i;
             for (i = 0; i < (int)(sizeof(ctrls) / sizeof(ctrls[0])); i++)
                 SendMessageW(ctrls[i], WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
@@ -7172,6 +7290,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_srch_clr,  L"\u30D5\u30A3\u30EB\u30BF\u3092\u89E3\u9664 (\u5165\u529B\u6B04\u3092\u30AF\u30EA\u30A2) [Esc]");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_srch_hist, L"\u30D5\u30A3\u30EB\u30BF\u5C65\u6B74 (\u30AF\u30EA\u30C3\u30AF\u3067\u9078\u629E / Shift+\u30AF\u30EA\u30C3\u30AF\u30FB\u30B5\u30D6\u30E1\u30CB\u30E5\u30FC\u3067\u524A\u9664) [Alt+\u2193]");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_list_btn, L"\u30BF\u30A4\u30C8\u30EB\u4E00\u89A7 / \u30AB\u30FC\u30C9\u8868\u793A\u5207\u66FF");
+            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_cal_btn,  L"\u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A / \u30AB\u30FC\u30C9\u8868\u793A\u5207\u66FF");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_view,     L"\u8868\u793A\u30E2\u30FC\u30C9\u5207\u66FF (\u7DE8\u96C6/\u95B2\u89A7/\u5206\u5272)");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_pin,      L"\u30D4\u30F3\u7559\u3081");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_theme,    L"\u30C6\u30FC\u30DE\u5207\u66FF (\u30AF\u30EA\u30C3\u30AF\u3067\u6B21\u306E\u30C6\u30FC\u30DE)");
@@ -7465,22 +7584,42 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 save_ini();
                 show_home();
             } else {
-                g_app.home_list_mode = !g_app.home_list_mode;
+                g_app.home_list_mode = (g_app.home_list_mode == 1) ? 0 : 1;
                 g_app.grid_scroll = 0;
                 save_ini();
                 update_toolbar_labels();
+                if (g_app.h_cal_btn) InvalidateRect(g_app.h_cal_btn, NULL, TRUE);
                 update_menu_checks();
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             break;
         case IDM_VIEW_HOMELIST:
-            g_app.home_list_mode = !g_app.home_list_mode;
+            g_app.home_list_mode = (g_app.home_list_mode == 1) ? 0 : 1;
             g_app.grid_scroll = 0;
             save_ini();
             if (!g_app.on_home) {
                 show_home();
             } else {
                 update_toolbar_labels();
+                if (g_app.h_cal_btn) InvalidateRect(g_app.h_cal_btn, NULL, TRUE);
+                update_menu_checks();
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            break;
+        case IDC_BTN_CALENDAR:
+        case IDM_VIEW_CALENDAR:
+            calendar_ensure_ym();
+            if (!g_app.on_home) {
+                g_app.home_list_mode = 2;
+                g_app.grid_scroll = 0;
+                save_ini();
+                show_home();
+            } else {
+                g_app.home_list_mode = (g_app.home_list_mode == 2) ? 0 : 2;
+                g_app.grid_scroll = 0;
+                save_ini();
+                update_toolbar_labels();
+                if (g_app.h_cal_btn) InvalidateRect(g_app.h_cal_btn, NULL, TRUE);
                 update_menu_checks();
                 InvalidateRect(hwnd, NULL, FALSE);
             }
@@ -8013,12 +8152,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         POINT pt = { x, y };
         if (g_app.on_home) {
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
-            int hp = (hi >= 0) ? g_app.grid_hits.items[hi].page_idx : -1;
+            int kind = (hi >= 0) ? g_app.grid_hits.items[hi].kind : -1;
+            int hp = (hi >= 0 && kind == 0) ? g_app.grid_hits.items[hi].page_idx : -1;
             if (hp != g_app.grid_hover_page) {
                 g_app.grid_hover_page = hp;
                 InvalidateRect(hwnd, &g_app.rc_grid, FALSE);
             }
-            SetCursor(LoadCursorW(NULL, (hp >= 0) ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(NULL, (kind == 0 || kind == 10 || kind == 11 || kind == 13) ? IDC_HAND : IDC_ARROW));
         } else {
             if (PtInRect(&g_app.rc_hops, pt)) {
                 int hi = cs_hit_test(&g_app.hops_hits, x, y);
@@ -8044,6 +8184,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         int x = (short)LOWORD(lParam);
         int y = (short)HIWORD(lParam);
         POINT pt = { x, y };
+        if (g_app.on_home && g_app.home_list_mode == 2 && PtInRect(&g_app.rc_grid, pt)) {
+            int hi = cs_hit_test(&g_app.grid_hits, x, y);
+            if (hi >= 0 && g_app.grid_hits.items[hi].kind == 12) {
+                create_new_page_for_date(g_app.grid_hits.items[hi].page_idx);
+                return 0;
+            }
+        }
         if (!g_app.on_home && PtInRect(&g_app.rc_preview, pt)) {
             int hi = cs_hit_test(&g_app.prev_hits, x, y);
             if (hi >= 0 && g_app.prev_hits.items[hi].kind == 3) {
@@ -8069,10 +8216,21 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (g_app.on_home) {
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
             if (hi >= 0) {
-                if (GetKeyState(VK_SHIFT) & 0x8000)
-                    open_page_in_external_editor(g_app.grid_hits.items[hi].page_idx);
-                else
-                    open_page_by_index(g_app.grid_hits.items[hi].page_idx, 1);
+                const CsHitItem *it = &g_app.grid_hits.items[hi];
+                if (it->kind == 0) {
+                    if (GetKeyState(VK_SHIFT) & 0x8000)
+                        open_page_in_external_editor(it->page_idx);
+                    else
+                        open_page_by_index(it->page_idx, 1);
+                } else if (it->kind == 10) {
+                    calendar_shift_month(it->page_idx);
+                } else if (it->kind == 11) {
+                    create_new_page_for_date(it->page_idx);
+                } else if (it->kind == 13) {
+                    POINT sp = { x, y };
+                    ClientToScreen(hwnd, &sp);
+                    show_calendar_day_menu(it->page_idx, sp.x, sp.y);
+                }
             }
         } else if (PtInRect(&g_app.rc_imgstrip, pt)) {
             int hi = cs_hit_test(&g_app.imgstrip_hits, x, y);
@@ -8109,7 +8267,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         int y = (short)HIWORD(lParam);
         if (g_app.on_home) {
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
-            if (hi >= 0) {
+            if (hi >= 0 && g_app.grid_hits.items[hi].kind == 12) {
+                POINT sp = { x, y };
+                ClientToScreen(hwnd, &sp);
+                show_calendar_day_menu(g_app.grid_hits.items[hi].page_idx, sp.x, sp.y);
+            } else if (hi >= 0 && g_app.grid_hits.items[hi].kind == 0) {
                 int pidx = g_app.grid_hits.items[hi].page_idx;
                 HMENU hm = CreatePopupMenu();
                 POINT pt = { x, y };
@@ -8171,6 +8333,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         int step = (delta > 0) ? -48 : 48;
         ScreenToClient(hwnd, &pt);
         if (g_app.on_home) {
+            if (g_app.home_list_mode == 2) {
+                calendar_shift_month((delta > 0) ? -1 : 1);
+                return 0;
+            }
             int max_s = g_app.grid_content_h - (g_app.rc_grid.bottom - g_app.rc_grid.top);
             if (max_s < 0) max_s = 0;
             g_app.grid_scroll += step;

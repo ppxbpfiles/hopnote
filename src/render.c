@@ -1972,3 +1972,451 @@ void cs_render_page_attachments(
     DeleteObject(chip_br);
     DeleteObject(sep);
 }
+
+/* -------------------------------------------------------------------------
+ * Monthly Calendar View (Full-screen grid with notes placed per day)
+ * ------------------------------------------------------------------------- */
+static int cal_is_leap(int y)
+{
+    return (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+}
+
+static int cal_days_in_month(int y, int m)
+{
+    static const int dm[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    if (m < 1 || m > 12) return 30;
+    if (m == 2 && cal_is_leap(y)) return 29;
+    return dm[m - 1];
+}
+
+static int cal_first_weekday(int y, int m)
+{
+    struct tm t;
+    memset(&t, 0, sizeof(t));
+    t.tm_year = y - 1900;
+    t.tm_mon  = m - 1;
+    t.tm_mday = 1;
+    t.tm_hour = 12;
+    if (mktime(&t) == (time_t)-1) return 0;
+    return t.tm_wday; /* 0=Sun .. 6=Sat */
+}
+
+static int parse_ymd_at(const wchar_t *s, int *oy, int *om, int *od)
+{
+    int y, m, d;
+    if (!s) return 0;
+    if (!iswdigit(s[0]) || !iswdigit(s[1]) || !iswdigit(s[2]) || !iswdigit(s[3])) return 0;
+    if (s[4] != L'-' && s[4] != L'/') return 0;
+    if (!iswdigit(s[5]) || !iswdigit(s[6])) return 0;
+    if (s[7] != s[4]) return 0;
+    if (!iswdigit(s[8]) || !iswdigit(s[9])) return 0;
+    if (iswdigit(s[10])) return 0;
+    y = (s[0] - L'0') * 1000 + (s[1] - L'0') * 100 + (s[2] - L'0') * 10 + (s[3] - L'0');
+    m = (s[5] - L'0') * 10 + (s[6] - L'0');
+    d = (s[8] - L'0') * 10 + (s[9] - L'0');
+    if (y < 1970 || y > 2199 || m < 1 || m > 12 || d < 1 || d > 31) return 0;
+    if (oy) *oy = y;
+    if (om) *om = m;
+    if (od) *od = d;
+    return 1;
+}
+
+static int extract_title_ymd(const wchar_t *title, int *oy, int *om, int *od)
+{
+    const wchar_t *p;
+    if (!title) return 0;
+    for (p = title; *p; p++) {
+        if (iswdigit(*p) && (p == title || !iswdigit(p[-1]))) {
+            if (parse_ymd_at(p, oy, om, od)) return 1;
+        }
+    }
+    return 0;
+}
+
+/* Check if page belongs to (year, month, day):
+ * 1) Explicit YYYY-MM-DD / YYYY/MM/DD in title
+ * 2) howm-style [YYYY-MM-DD] in body
+ * 3) Fallback to created (when sort_mode==CS_SORT_CREATED) or updated timestamp */
+static int page_matches_cal_ymd(const CsPage *p, int sort_mode, int year, int month, int day)
+{
+    int ty = 0, tm_m = 0, td = 0;
+    if (!p) return 0;
+    if (extract_title_ymd(p->title, &ty, &tm_m, &td)) {
+        return (ty == year && tm_m == month && td == day);
+    }
+    if (p->body) {
+        int has_howm_date = 0;
+        const wchar_t *s = p->body;
+        while ((s = wcschr(s, L'[')) != NULL) {
+            if (parse_ymd_at(s + 1, &ty, &tm_m, &td) && s[11] == L']') {
+                has_howm_date = 1;
+                if (ty == year && tm_m == month && td == day)
+                    return 1;
+            }
+            s++;
+        }
+        if (has_howm_date) return 0;
+    }
+    {
+        int64_t ts = (sort_mode == CS_SORT_CREATED) ? p->created : p->updated;
+        time_t tt = (time_t)ts;
+        struct tm *tmv = localtime(&tt);
+        if (tmv) {
+            return (tmv->tm_year + 1900 == year &&
+                    tmv->tm_mon + 1 == month &&
+                    tmv->tm_mday == day);
+        }
+    }
+    return 0;
+}
+
+int cs_calendar_collect_day_pages(
+    const CsStore *st,
+    const int *indices,
+    int count,
+    int sort_mode,
+    int year,
+    int month,
+    int day,
+    int *out_pages,
+    int max_out)
+{
+    int i, found = 0;
+    if (!st || !indices || !out_pages || max_out <= 0) return 0;
+    for (i = 0; i < count && found < max_out; i++) {
+        int pidx = indices[i];
+        if (pidx < 0 || pidx >= st->count) continue;
+        if (page_matches_cal_ymd(&st->pages[pidx], sort_mode, year, month, day)) {
+            out_pages[found++] = pidx;
+        }
+    }
+    return found;
+}
+
+static void cal_format_chip_title(const wchar_t *title, wchar_t *out, size_t cap)
+{
+    const wchar_t *s = title ? title : L"";
+    int y, m, d;
+    if (parse_ymd_at(s, &y, &m, &d)) {
+        const wchar_t *rest = s + 10;
+        while (*rest == L' ' || *rest == L'\t' || *rest == L'_' || *rest == L'-' || *rest == L':')
+            rest++;
+        if (*rest) s = rest;
+    }
+    wcsncpy(out, s, cap - 1);
+    out[cap - 1] = L'\0';
+}
+
+int cs_render_month_calendar(
+    HDC hdc,
+    const CsRenderCtx *rc,
+    const CsStore *st,
+    const int *indices,
+    int count,
+    const RECT *area,
+    int year,
+    int month,
+    int hover_page,
+    int sort_mode,
+    CsHitList *hits)
+{
+    const CsTheme *th = &rc->th;
+    int aw = area->right - area->left;
+    int ah = area->bottom - area->top;
+    int hdr_h = 40;
+    int dow_h = 24;
+    int first_wday, dim, prev_y, prev_m, prev_dim, next_y, next_m;
+    int total_cells, rows, r, c;
+    int grid_top, grid_h;
+    SYSTEMTIME now_st;
+    HBRUSH bg_br, hdr_br, cell_br, out_br, today_br, chip_br, chip_hov_br, plus_br;
+    HPEN grid_pen, today_pen, chip_pen, chip_hov_pen;
+    HGDIOBJ ob, op, of;
+    static const wchar_t *dow_lbl[7] = {
+        L"\u65E5", L"\u6708", L"\u706B", L"\u6C34", L"\u6728", L"\u91D1", L"\u571F"
+    };
+    COLORREF sun_col = th->is_dark ? RGB(240, 128, 128) : RGB(205, 62, 62);
+    COLORREF sat_col = th->is_dark ? RGB(120, 178, 245) : RGB(45, 110, 200);
+    COLORREF out_bg_col = blend_rgb(th->bg, th->panel_bg, 55, 100);
+    COLORREF today_bg_col = blend_rgb(th->card_bg, th->link, th->is_dark ? 18 : 10, 100);
+
+    cs_hit_clear(hits);
+    if (aw <= 0 || ah <= 0) return ah;
+
+    GetLocalTime(&now_st);
+    if (year < 1970 || year > 2199) year = now_st.wYear;
+    if (month < 1 || month > 12) month = now_st.wMonth;
+
+    first_wday = cal_first_weekday(year, month);
+    dim = cal_days_in_month(year, month);
+    prev_y = (month == 1) ? (year - 1) : year;
+    prev_m = (month == 1) ? 12 : (month - 1);
+    prev_dim = cal_days_in_month(prev_y, prev_m);
+    next_y = (month == 12) ? (year + 1) : year;
+    next_m = (month == 12) ? 1 : (month + 1);
+
+    total_cells = first_wday + dim;
+    rows = (total_cells + 6) / 7;
+    if (rows < 5) rows = 5;
+
+    bg_br       = CreateSolidBrush(th->bg);
+    hdr_br      = CreateSolidBrush(th->panel_bg);
+    cell_br     = CreateSolidBrush(th->card_bg);
+    out_br      = CreateSolidBrush(out_bg_col);
+    today_br    = CreateSolidBrush(today_bg_col);
+    chip_br     = CreateSolidBrush(th->panel_bg);
+    chip_hov_br = CreateSolidBrush(th->card_hover);
+    plus_br     = CreateSolidBrush(th->panel_bg);
+    grid_pen     = CreatePen(PS_SOLID, 1, th->border);
+    today_pen    = CreatePen(PS_SOLID, 2, th->link);
+    chip_pen     = CreatePen(PS_SOLID, 1, th->card_border);
+    chip_hov_pen = CreatePen(PS_SOLID, 1, th->link);
+
+    FillRect(hdc, area, bg_br);
+    SetBkMode(hdc, TRANSPARENT);
+
+    /* Top calendar header bar */
+    {
+        RECT hr = { area->left, area->top, area->right, area->top + hdr_h };
+        RECT b_prev  = { area->left + 12, area->top + 7, area->left + 78, area->top + 33 };
+        RECT b_today = { area->left + 84, area->top + 7, area->left + 136, area->top + 33 };
+        RECT b_next  = { area->left + 142, area->top + 7, area->left + 208, area->top + 33 };
+        RECT tr      = { area->left + 216, area->top, area->right - 216, area->top + hdr_h };
+        RECT hint_r  = { area->right - 260, area->top, area->right - 14, area->top + hdr_h };
+        wchar_t mtitle[64];
+
+        FillRect(hdc, &hr, hdr_br);
+        op = SelectObject(hdc, grid_pen);
+        MoveToEx(hdc, area->left, hr.bottom - 1, NULL);
+        LineTo(hdc, area->right, hr.bottom - 1);
+
+        ob = SelectObject(hdc, cell_br);
+        SelectObject(hdc, chip_pen);
+        RoundRect(hdc, b_prev.left, b_prev.top, b_prev.right, b_prev.bottom, 6, 6);
+        RoundRect(hdc, b_today.left, b_today.top, b_today.right, b_today.bottom, 6, 6);
+        RoundRect(hdc, b_next.left, b_next.top, b_next.right, b_next.bottom, 6, 6);
+
+        of = SelectObject(hdc, rc->f_small);
+        SetTextColor(hdc, th->text);
+        DrawTextW(hdc, L"\u25C0 \u524D\u6708", -1, &b_prev, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, L"\u4ECA\u65E5", -1, &b_today, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, L"\u7FCC\u6708 \u25B6", -1, &b_next, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+        hit_add(hits, &b_prev,  10, -1, L"");
+        hit_add(hits, &b_today, 10,  0, L"");
+        hit_add(hits, &b_next,  10,  1, L"");
+
+        _snwprintf(mtitle, 63, L"%d\u5E74 %d\u6708", year, month);
+        mtitle[63] = L'\0';
+        SelectObject(hdc, rc->f_h1);
+        SetTextColor(hdc, th->text);
+        if (tr.right > tr.left + 80) {
+            DrawTextW(hdc, mtitle, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        } else {
+            RECT tr2 = { b_next.right + 12, area->top, area->right - 12, area->top + hdr_h };
+            DrawTextW(hdc, mtitle, -1, &tr2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        if (aw >= 680) {
+            SelectObject(hdc, rc->f_small);
+            SetTextColor(hdc, th->text_dim);
+            DrawTextW(hdc, L"+\u30DC\u30BF\u30F3 / \u30C0\u30D6\u30EB\u30AF\u30EA\u30C3\u30AF\u3067\u65B0\u898F\u4F5C\u6210",
+                      -1, &hint_r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        SelectObject(hdc, of);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+    }
+
+    /* Day-of-week header row */
+    {
+        RECT dr = { area->left, area->top + hdr_h, area->right, area->top + hdr_h + dow_h };
+        FillRect(hdc, &dr, hdr_br);
+        op = SelectObject(hdc, grid_pen);
+        MoveToEx(hdc, area->left, dr.bottom - 1, NULL);
+        LineTo(hdc, area->right, dr.bottom - 1);
+        SelectObject(hdc, op);
+
+        of = SelectObject(hdc, rc->f_bold);
+        for (c = 0; c < 7; c++) {
+            int x0 = area->left + (aw * c) / 7;
+            int x1 = area->left + (aw * (c + 1)) / 7;
+            RECT cr = { x0, dr.top, x1, dr.bottom };
+            SetTextColor(hdc, (c == 0) ? sun_col : (c == 6) ? sat_col : th->text_dim);
+            DrawTextW(hdc, dow_lbl[c], -1, &cr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        SelectObject(hdc, of);
+    }
+
+    /* Calendar day grid */
+    grid_top = area->top + hdr_h + dow_h;
+    grid_h = area->bottom - grid_top;
+    if (grid_h < rows * 48) grid_h = rows * 48;
+
+    for (r = 0; r < rows; r++) {
+        int y0 = grid_top + (grid_h * r) / rows;
+        int y1 = grid_top + (grid_h * (r + 1)) / rows;
+        for (c = 0; c < 7; c++) {
+            int x0 = area->left + (aw * c) / 7;
+            int x1 = area->left + (aw * (c + 1)) / 7;
+            int idx = r * 7 + c;
+            int cy, cm, cd, in_cur = 1, is_today = 0;
+            int ymd;
+            RECT cell = { x0, y0, x1, y1 };
+            RECT plus_rc = { x1 - 22, y0 + 3, x1 - 4, y0 + 20 };
+            int day_pages[64];
+            int day_cnt = 0;
+            int chip_y, chip_h = 20, chip_gap = 2, i;
+
+            if (idx < first_wday) {
+                cy = prev_y; cm = prev_m; cd = prev_dim - first_wday + idx + 1;
+                in_cur = 0;
+            } else if (idx < first_wday + dim) {
+                cy = year; cm = month; cd = idx - first_wday + 1;
+                in_cur = 1;
+            } else {
+                cy = next_y; cm = next_m; cd = idx - first_wday - dim + 1;
+                in_cur = 0;
+            }
+            is_today = (cy == now_st.wYear && cm == now_st.wMonth && cd == now_st.wDay);
+            ymd = cy * 10000 + cm * 100 + cd;
+
+            /* Cell background & border */
+            FillRect(hdc, &cell, is_today ? today_br : (in_cur ? cell_br : out_br));
+            op = SelectObject(hdc, grid_pen);
+            MoveToEx(hdc, x1 - 1, y0, NULL); LineTo(hdc, x1 - 1, y1);
+            MoveToEx(hdc, x0, y1 - 1, NULL); LineTo(hdc, x1, y1 - 1);
+            SelectObject(hdc, op);
+
+            if (is_today) {
+                HGDIOBJ nb = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                op = SelectObject(hdc, today_pen);
+                Rectangle(hdc, x0 + 1, y0 + 1, x1 - 1, y1 - 1);
+                SelectObject(hdc, op);
+                SelectObject(hdc, nb);
+            }
+
+            /* Day number */
+            {
+                wchar_t dbuf[16];
+                if (!in_cur && cd == 1)
+                    _snwprintf(dbuf, 15, L"%d/%d", cm, cd);
+                else
+                    _snwprintf(dbuf, 15, L"%d", cd);
+                dbuf[15] = L'\0';
+
+                if (is_today) {
+                    RECT badge = { x0 + 5, y0 + 3, x0 + 29, y0 + 21 };
+                    HBRUSH tb = CreateSolidBrush(th->link);
+                    HPEN tp = CreatePen(PS_SOLID, 1, th->link);
+                    ob = SelectObject(hdc, tb);
+                    op = SelectObject(hdc, tp);
+                    RoundRect(hdc, badge.left, badge.top, badge.right, badge.bottom, 8, 8);
+                    SelectObject(hdc, ob);
+                    SelectObject(hdc, op);
+                    DeleteObject(tb);
+                    DeleteObject(tp);
+                    of = SelectObject(hdc, rc->f_bold);
+                    SetTextColor(hdc, RGB(255, 255, 255));
+                    DrawTextW(hdc, dbuf, -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    SelectObject(hdc, of);
+                } else {
+                    RECT nr = { x0 + 6, y0 + 3, x1 - 24, y0 + 21 };
+                    COLORREF ncol = !in_cur ? th->text_dim
+                                  : (c == 0) ? sun_col
+                                  : (c == 6) ? sat_col
+                                             : th->text;
+                    of = SelectObject(hdc, in_cur ? rc->f_bold : rc->f_small);
+                    SetTextColor(hdc, ncol);
+                    DrawTextW(hdc, dbuf, -1, &nr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    SelectObject(hdc, of);
+                }
+            }
+
+            /* Small "+" new-note button on top-right of each cell */
+            if (x1 - x0 >= 64) {
+                ob = SelectObject(hdc, plus_br);
+                op = SelectObject(hdc, chip_pen);
+                RoundRect(hdc, plus_rc.left, plus_rc.top, plus_rc.right, plus_rc.bottom, 4, 4);
+                SelectObject(hdc, ob);
+                SelectObject(hdc, op);
+                of = SelectObject(hdc, rc->f_small);
+                SetTextColor(hdc, th->text_dim);
+                DrawTextW(hdc, L"+", -1, &plus_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                SelectObject(hdc, of);
+                hit_add(hits, &plus_rc, 11, ymd, L"");
+            }
+
+            /* Notes placed on this date */
+            day_cnt = cs_calendar_collect_day_pages(st, indices, count, sort_mode, cy, cm, cd, day_pages, 64);
+            chip_y = y0 + 24;
+            for (i = 0; i < day_cnt; i++) {
+                int remaining = day_cnt - i;
+                int avail_h = (y1 - 4) - chip_y;
+                if (avail_h < chip_h) break;
+                if (remaining > 1 && avail_h < chip_h * 2 + chip_gap) {
+                    /* Overflow indicator: "+N 件" */
+                    RECT mr = { x0 + 5, chip_y, x1 - 5, chip_y + 18 };
+                    wchar_t mbuf[32];
+                    _snwprintf(mbuf, 31, L"+%d\u4EF6...", remaining);
+                    mbuf[31] = L'\0';
+                    of = SelectObject(hdc, rc->f_small);
+                    SetTextColor(hdc, th->link);
+                    DrawTextW(hdc, mbuf, -1, &mr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    SelectObject(hdc, of);
+                    hit_add(hits, &mr, 13, ymd, L"");
+                    break;
+                }
+                {
+                    int pidx = day_pages[i];
+                    const CsPage *pg = &st->pages[pidx];
+                    int hov = (pidx == hover_page);
+                    RECT cr = { x0 + 4, chip_y, x1 - 5, chip_y + chip_h };
+                    RECT tr = { cr.left + (pg->pinned ? 7 : 5), cr.top, cr.right - 4, cr.bottom };
+                    wchar_t lbl[CS_MAX_TITLE];
+
+                    ob = SelectObject(hdc, hov ? chip_hov_br : chip_br);
+                    op = SelectObject(hdc, hov ? chip_hov_pen : chip_pen);
+                    RoundRect(hdc, cr.left, cr.top, cr.right, cr.bottom, 5, 5);
+                    SelectObject(hdc, ob);
+                    SelectObject(hdc, op);
+
+                    if (pg->pinned) {
+                        RECT pb = { cr.left + 1, cr.top + 2, cr.left + 4, cr.bottom - 2 };
+                        HBRUSH pbr = CreateSolidBrush(th->card_pin_bar);
+                        FillRect(hdc, &pb, pbr);
+                        DeleteObject(pbr);
+                    }
+
+                    cal_format_chip_title(pg->title, lbl, CS_MAX_TITLE);
+                    of = SelectObject(hdc, rc->f_small);
+                    SetTextColor(hdc, hov ? th->link : th->text);
+                    DrawTextW(hdc, lbl, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    SelectObject(hdc, of);
+
+                    hit_add(hits, &cr, 0, pidx, L"");
+                }
+                chip_y += chip_h + chip_gap;
+            }
+
+            /* Register day cell background last so chips & '+' button take priority */
+            hit_add(hits, &cell, 12, ymd, L"");
+        }
+    }
+
+    DeleteObject(bg_br);
+    DeleteObject(hdr_br);
+    DeleteObject(cell_br);
+    DeleteObject(out_br);
+    DeleteObject(today_br);
+    DeleteObject(chip_br);
+    DeleteObject(chip_hov_br);
+    DeleteObject(plus_br);
+    DeleteObject(grid_pen);
+    DeleteObject(today_pen);
+    DeleteObject(chip_pen);
+    DeleteObject(chip_hov_pen);
+
+    return ah;
+}
