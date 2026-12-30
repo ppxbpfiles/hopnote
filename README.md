@@ -4,6 +4,8 @@
 
 # <img src="assets/icon.png" alt="" width="30" align="absmiddle"> HopNote
 
+**言語 / Language:** **日本語 (README.md)** | [English (README_en.md)](README_en.md)
+
 Win32 ネイティブ（C / GDI）で動作する 2 ホップリンク対応の軽量ローカルカードメモ環境です。ブラウザや WebView を使わず、単体の実行ファイルで起動します。
 
 ## 主な仕様
