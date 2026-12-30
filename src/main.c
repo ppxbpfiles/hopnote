@@ -7631,6 +7631,73 @@ static void refresh_localized_controls(void)
     }
 }
 
+static void rebuild_toolbar_tooltips(HWND hwnd)
+{
+    HINSTANCE hi = GetModuleHandleW(NULL);
+    if (g_app.h_tt) {
+        DestroyWindow(g_app.h_tt);
+        g_app.h_tt = NULL;
+    }
+    g_app.h_tt = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
+                                 WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                                 hwnd, NULL, hi, NULL);
+    if (!g_app.h_tt) return;
+    SendMessageW(g_app.h_tt, TTM_ACTIVATE, TRUE, 0);
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_proj,      TR(L"\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u5207\u66FF", L"Switch Project"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_tree_btn,  TR(L"\u30C4\u30EA\u30FC\u30DA\u30A4\u30F3\u5207\u66FF [Ctrl+Shift+L]", L"Toggle Tree Pane [Ctrl+Shift+L]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_home,      TR(L"\u30DB\u30FC\u30E0 (\u30AB\u30FC\u30C9\u4E00\u89A7) [Esc]", L"Home (Card Grid) [Esc]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_back,      TR(L"\u623B\u308B [Alt+\u2190]", L"Back [Alt+\u2190]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fwd,       TR(L"\u9032\u3080 [Alt+\u2192]", L"Forward [Alt+\u2192]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_new,       TR(L"\u65B0\u898F\u30DA\u30FC\u30B8 [Ctrl+N] (Shift+\u30AF\u30EA\u30C3\u30AF\u3067\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u76F4\u8D77\u52D5)", L"New Page [Ctrl+N] (Shift+Click: External Editor)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_grep,      TR(L"\u5168\u6587 Grep \u691C\u7D22 [Ctrl+Shift+F]", L"Full-Text Grep Search [Ctrl+Shift+F]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_filer,     TR(L"\u30D5\u30A1\u30A4\u30E9\u30FC\u3067\u30ED\u30FC\u30AB\u30EB\u3092\u958B\u304F [Ctrl+Shift+O]", L"Open Folder in Filer [Ctrl+Shift+O]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_howm,      TR(L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0) [Ctrl+Shift+T]", L"Schedules & TODO (howm) [Ctrl+Shift+T]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_clip_btn,  TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2 [Ctrl+Alt+V] (Shift+\u30AF\u30EA\u30C3\u30AF\u3067\u81EA\u52D5\u76E3\u8996ON/OFF)", L"Scrap from Clipboard [Ctrl+Alt+V] (Shift+Click: Auto-Watch)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_pad_btn,   TR(L"\u7D19\u675F\u4ED8\u7B8B (\u30D1\u30E9\u30D1\u30E9\u30E1\u30E2) [Ctrl+Shift+P / Ctrl+Alt+S]", L"Sticky Pad [Ctrl+Shift+P / Ctrl+Alt+S]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_srch_clr,  TR(L"\u30D5\u30A3\u30EB\u30BF\u3092\u89E3\u9664 (\u5165\u529B\u6B04\u3092\u30AF\u30EA\u30A2) [Esc]", L"Clear Filter [Esc]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_srch_hist, TR(L"\u30D5\u30A3\u30EB\u30BF\u5C65\u6B74 (\u30AF\u30EA\u30C3\u30AF\u3067\u9078\u629E / Shift+\u30AF\u30EA\u30C3\u30AF\u30FB\u30B5\u30D6\u30E1\u30CB\u30E5\u30FC\u3067\u524A\u9664) [Alt+\u2193]", L"Filter History (Click to apply / Shift+Click to delete) [Alt+\u2193]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_list_btn,  TR(L"\u30BF\u30A4\u30C8\u30EB\u4E00\u89A7 / \u30AB\u30FC\u30C9\u8868\u793A\u5207\u66FF", L"Toggle Title List / Card Grid"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_cal_btn,   TR(L"\u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A / \u30AB\u30FC\u30C9\u8868\u793A\u5207\u66FF", L"Toggle Monthly Calendar / Card Grid"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_view,      TR(L"\u8868\u793A\u30E2\u30FC\u30C9\u5207\u66FF (\u7DE8\u96C6/\u95B2\u89A7/\u5206\u5272)", L"Switch View Mode (Edit / Read / Split)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_pin,       TR(L"\u30D4\u30F3\u7559\u3081", L"Pin Page"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_theme,     TR(L"\u30C6\u30FC\u30DE\u5207\u66FF (\u30AF\u30EA\u30C3\u30AF\u3067\u6B21\u306E\u30C6\u30FC\u30DE)", L"Switch Theme (Click for next theme)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_help_btn,  TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 [F1] (Shift+\u30AF\u30EA\u30C3\u30AF\u3067 help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u958B\u304F)", L"Syntax Cheatsheet [F1] (Shift+Click: Open help project)"));
+
+    /* Formatting toolbar tooltips (all 22 buttons) */
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[0],    TR(L"\u66F8\u5F0F\u30D0\u30FC\u306E\u633F\u5165\u8A18\u6CD5\u3092\u5207\u66FF (Markdown \u21D4 Cosense)", L"Toggle Insert Syntax (Markdown \u21D4 Cosense)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[1],    TR(L"\u5927\u898B\u51FA\u3057 (# / [*** ]) [Ctrl+1]", L"Heading 1 (# / [*** ]) [Ctrl+1]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[2],    TR(L"\u4E2D\u898B\u51FA\u3057 (## / [** ]) [Ctrl+2]", L"Heading 2 (## / [** ]) [Ctrl+2]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[3],    TR(L"\u592A\u5B57 (*** / [* ]) [Ctrl+B]", L"Bold (**text** / [* text]) [Ctrl+B]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[4],    TR(L"\u659C\u4F53 (*text* / [/ text]) [Ctrl+I]", L"Italic (*text* / [/ text]) [Ctrl+I]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[5],    TR(L"\u6253\u3061\u6D88\u3057\u7DDA (~~text~~ / [- text])", L"Strikethrough (~~text~~ / [- text])"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[6],    TR(L"\u4E0B\u7DDA ([_ text])", L"Underline ([_ text])"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[7],    TR(L"\u7B87\u6761\u66F8\u304D (- \u9805\u76EE / \u884C\u982D\u30B9\u30DA\u30FC\u30B9)", L"Bullet List (- item / indent)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[8],    TR(L"\u30C1\u30A7\u30C3\u30AF\u30EA\u30B9\u30C8 (- [ ] \u30BF\u30B9\u30AF)", L"Task Checkbox (- [ ] task)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[9],    TR(L"\u5F15\u7528 (> \u5F15\u7528\u6587)", L"Blockquote (> quote)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[10],   TR(L"\u30A4\u30F3\u30E9\u30A4\u30F3\u30B3\u30FC\u30C9 (`code`)", L"Inline Code (`code`)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[11],   TR(L"\u30DA\u30FC\u30B8\u30EA\u30F3\u30AF\u3092\u633F\u5165 ([[\u30EA\u30F3\u30AF]] / [\u30EA\u30F3\u30AF]) [Ctrl+L]", L"Insert Page Link ([[Link]] / [Link]) [Ctrl+L]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[12],   TR(L"\u30BF\u30B0\u3092\u633F\u5165 (#\u30BF\u30B0)", L"Insert Tag (#tag)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[13],   TR(L"\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092\u9078\u3093\u3067\u633F\u5165 (image/ \u3078\u4FDD\u5B58)", L"Insert Image File (saved to image/)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[14],   TR(L"\u30C6\u30AD\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u304B\u3089\u672C\u6587\u3092\u633F\u5165", L"Insert Text from File"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[15],   TR(L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0) \u3092\u9078\u3093\u3067\u633F\u5165", L"Insert Schedule / TODO (howm)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[16],   TR(L"\u884C\u3092\u4E0A\u306B\u79FB\u52D5 [Alt+\u2191]", L"Move Line Up [Alt+\u2191]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[17],   TR(L"\u884C\u3092\u4E0B\u306B\u79FB\u52D5 [Alt+\u2193]", L"Move Line Down [Alt+\u2193]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[18],   TR(L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/<\u30C9\u30AD\u30E5\u30E1\u30F3\u30C8\u540D>/)", L"Attach File (assets/<doc>/)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[19],   TR(L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u3092\u633F\u5165 (snippets/ \u30FB\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u306F Ctrl+Alt+I)", L"Insert Snippet (snippets/ or Ctrl+Alt+I)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[20],   TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u958B\u304F [F1 / Ctrl+/]", L"Open Syntax Cheatsheet [F1 / Ctrl+/]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[21],   TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664 (\u30B4\u30DF\u7BB1\u5C65\u6B74\u3078\u9000\u907F)", L"Delete This Page (Move to Trash)"));
+
+    /* Read-only action bar tooltips */
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[0], TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F [Ctrl+E]", L"Open in External Editor [Ctrl+E]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[1], TR(L"1\u30DA\u30A4\u30F3 WYSIWYG \u7DE8\u96C6\u30E2\u30FC\u30C9\u306B\u5207\u308A\u66FF\u3048", L"Switch to Built-in WYSIWYG Editor"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[2], TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u8907\u88FD", L"Duplicate This Page"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[3], TR(L"\u5225\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3078\u79FB\u52D5 (\u753B\u50CF\u30FB\u6DFB\u4ED8\u3082\u540C\u68B1\u79FB\u52D5)", L"Move to Another Project (with images & files)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[4], TR(L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/)", L"Attach File (assets/)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[5], TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664 (\u30B4\u30DF\u7BB1\u5C65\u6B74\u3078\u9000\u907F)", L"Delete This Page (Move to Trash)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[6], TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u958B\u304F [F1 / Ctrl+/]", L"Open Syntax Cheatsheet [F1 / Ctrl+/]"));
+}
+
 static void apply_ui_language(void)
 {
     HMENU old_m = g_app.h_menubar;
@@ -7640,6 +7707,7 @@ static void apply_ui_language(void)
     if (old_m) DestroyMenu(old_m);
     DrawMenuBar(g_app.hwnd);
     refresh_localized_controls();
+    rebuild_toolbar_tooltips(g_app.hwnd);
     update_toolbar_labels();
     update_window_title();
     refresh_tree();
@@ -7775,47 +7843,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         g_app.orig_editor_proc = (WNDPROC)SetWindowLongPtrW(g_app.h_editor, GWLP_WNDPROC, (LONG_PTR)editor_sub_proc);
         g_app.orig_srch_proc   = (WNDPROC)SetWindowLongPtrW(g_app.h_srch,   GWLP_WNDPROC, (LONG_PTR)srch_sub_proc);
 
-        g_app.h_tt = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
-                                     WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                                     CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
-                                     hwnd, NULL, hi, NULL);
-        if (g_app.h_tt) {
-            SendMessageW(g_app.h_tt, TTM_ACTIVATE, TRUE, 0);
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_proj,     L"\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u5207\u66FF");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_tree_btn, L"\u30C4\u30EA\u30FC\u30DA\u30A4\u30F3\u5207\u66FF [Ctrl+Shift+L]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_home,     L"\u30DB\u30FC\u30E0 (\u30AB\u30FC\u30C9\u4E00\u89A7) [Esc]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_back,  L"\u623B\u308B [Alt+\u2190]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fwd,   L"\u9032\u3080 [Alt+\u2192]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_new,   L"\u65B0\u898F\u30DA\u30FC\u30B8 [Ctrl+N] (Shift+\u30AF\u30EA\u30C3\u30AF\u3067\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u76F4\u8D77\u52D5)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_grep,  L"\u5168\u6587 Grep \u691C\u7D22 [Ctrl+Shift+F]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_filer, L"\u30D5\u30A1\u30A4\u30E9\u30FC\u3067\u30ED\u30FC\u30AB\u30EB\u3092\u958B\u304F [Ctrl+Shift+O]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_howm,     L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0) [Ctrl+Shift+T]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_clip_btn, L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2 [Ctrl+Alt+V] (Shift+\u30AF\u30EA\u30C3\u30AF\u3067\u81EA\u52D5\u76E3\u8996ON/OFF)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_pad_btn,  L"\u7D19\u675F\u4ED8\u7B8B (\u30D1\u30E9\u30D1\u30E9\u30E1\u30E2) [Ctrl+Shift+P / Ctrl+Alt+S]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_srch_clr,  L"\u30D5\u30A3\u30EB\u30BF\u3092\u89E3\u9664 (\u5165\u529B\u6B04\u3092\u30AF\u30EA\u30A2) [Esc]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_srch_hist, L"\u30D5\u30A3\u30EB\u30BF\u5C65\u6B74 (\u30AF\u30EA\u30C3\u30AF\u3067\u9078\u629E / Shift+\u30AF\u30EA\u30C3\u30AF\u30FB\u30B5\u30D6\u30E1\u30CB\u30E5\u30FC\u3067\u524A\u9664) [Alt+\u2193]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_list_btn, L"\u30BF\u30A4\u30C8\u30EB\u4E00\u89A7 / \u30AB\u30FC\u30C9\u8868\u793A\u5207\u66FF");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_cal_btn,  L"\u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A / \u30AB\u30FC\u30C9\u8868\u793A\u5207\u66FF");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_view,     L"\u8868\u793A\u30E2\u30FC\u30C9\u5207\u66FF (\u7DE8\u96C6/\u95B2\u89A7/\u5206\u5272)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_pin,      L"\u30D4\u30F3\u7559\u3081");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_theme,    L"\u30C6\u30FC\u30DE\u5207\u66FF (\u30AF\u30EA\u30C3\u30AF\u3067\u6B21\u306E\u30C6\u30FC\u30DE)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_help_btn, L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 [F1] (Shift+\u30AF\u30EA\u30C3\u30AF\u3067 help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u958B\u304F)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[0],   L"\u66F8\u5F0F\u30D0\u30FC\u306E\u633F\u5165\u8A18\u6CD5\u3092\u5207\u66FF (Markdown \u21D4 Cosense)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[15],  L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0) \u3092\u9078\u3093\u3067\u633F\u5165");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[16],  L"\u884C\u3092\u4E0A\u306B\u79FB\u52D5 [Alt+\u2191]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[17],  L"\u884C\u3092\u4E0B\u306B\u79FB\u52D5 [Alt+\u2193]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[18],  L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/<\u30C9\u30AD\u30E5\u30E1\u30F3\u30C8\u540D>/)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[19],  L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u3092\u633F\u5165 (snippets/ \u30FB\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u306F Ctrl+Alt+I)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[20],  L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u958B\u304F [F1 / Ctrl+/]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[21],  L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664 (\u30B4\u30DF\u7BB1\u5C65\u6B74\u3078\u9000\u907F)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[0], L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F [Ctrl+E]");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[1], L"1\u30DA\u30A4\u30F3 WYSIWYG \u7DE8\u96C6\u30E2\u30FC\u30C9\u306B\u5207\u308A\u66FF\u3048");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[2], L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u8907\u88FD");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[3], L"\u5225\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3078\u79FB\u52D5 (\u753B\u50CF\u30FB\u6DFB\u4ED8\u3082\u540C\u68B1\u79FB\u52D5)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[4], L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[5], L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664 (\u30B4\u30DF\u7BB1\u5C65\u6B74\u3078\u9000\u907F)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[6], L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u958B\u304F [F1 / Ctrl+/]");
-        }
+        rebuild_toolbar_tooltips(hwnd);
 
         tray_add(hwnd);
         register_all_hotkeys(hwnd);
