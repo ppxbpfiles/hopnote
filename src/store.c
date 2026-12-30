@@ -3517,3 +3517,383 @@ int cs_extract_link_at(const wchar_t *text, size_t pos, wchar_t *out_link, size_
 
     return 0;
 }
+
+/* -------------------------------------------------------------------------
+ * VaNT (Vanilla Note Taker) / Generic CSV Import (RFC 4180)
+ * ------------------------------------------------------------------------- */
+
+static int csv_parse_timestamp(const wchar_t *s, int64_t *out_unix)
+{
+    int Y = 0, M = 0, D = 0, h = 0, m = 0, sec = 0;
+    SYSTEMTIME st_loc;
+    FILETIME ft_loc, ft_utc;
+    ULARGE_INTEGER uli;
+    size_t len;
+
+    if (!s) return 0;
+    while (*s == L' ' || *s == L'\t') s++;
+    len = wcslen(s);
+    while (len > 0 && (s[len - 1] == L' ' || s[len - 1] == L'\t')) len--;
+    if (len < 8 || len > 32) return 0;
+
+    if (swscanf(s, L"%4d-%2d-%2d %2d:%2d:%2d", &Y, &M, &D, &h, &m, &sec) >= 3 ||
+        swscanf(s, L"%4d/%2d/%2d %2d:%2d:%2d", &Y, &M, &D, &h, &m, &sec) >= 3 ||
+        swscanf(s, L"%4d-%2d-%2dT%2d:%2d:%2d", &Y, &M, &D, &h, &m, &sec) >= 3 ||
+        (len == 14 && swscanf(s, L"%4d%2d%2d%2d%2d%2d", &Y, &M, &D, &h, &m, &sec) == 6)) {
+        if (Y >= 1970 && Y <= 2100 && M >= 1 && M <= 12 && D >= 1 && D <= 31 &&
+            h >= 0 && h <= 23 && m >= 0 && m <= 59 && sec >= 0 && sec <= 59) {
+            memset(&st_loc, 0, sizeof(st_loc));
+            st_loc.wYear = (WORD)Y;
+            st_loc.wMonth = (WORD)M;
+            st_loc.wDay = (WORD)D;
+            st_loc.wHour = (WORD)h;
+            st_loc.wMinute = (WORD)m;
+            st_loc.wSecond = (WORD)sec;
+            if (SystemTimeToFileTime(&st_loc, &ft_loc) &&
+                LocalFileTimeToFileTime(&ft_loc, &ft_utc)) {
+                uli.LowPart = ft_utc.dwLowDateTime;
+                uli.HighPart = ft_utc.dwHighDateTime;
+                if (uli.QuadPart > 116444736000000000ULL) {
+                    *out_unix = (int64_t)((uli.QuadPart - 116444736000000000ULL) / 10000000ULL);
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int csv_is_short_id_or_flag(const wchar_t *s)
+{
+    size_t i, len;
+    if (!s) return 1;
+    while (*s == L' ' || *s == L'\t') s++;
+    len = wcslen(s);
+    while (len > 0 && (s[len - 1] == L' ' || s[len - 1] == L'\t')) len--;
+    if (len == 0) return 1;
+    if (_wcsicmp(s, L"true") == 0 || _wcsicmp(s, L"false") == 0) return 1;
+    if (len <= 10) {
+        int all_dig = 1;
+        for (i = 0; i < len; i++) {
+            if (s[i] < L'0' || s[i] > L'9') { all_dig = 0; break; }
+        }
+        if (all_dig) return 1;
+    }
+    return 0;
+}
+
+static int csv_ci_contains(const wchar_t *hay, const wchar_t *needle)
+{
+    size_t nlen;
+    const wchar_t *p;
+    if (!hay || !needle || !needle[0]) return 0;
+    nlen = wcslen(needle);
+    for (p = hay; *p; p++) {
+        if (_wcsnicmp(p, needle, nlen) == 0) return 1;
+    }
+    return 0;
+}
+
+static int csv_read_row(const wchar_t **pp, wchar_t **cols, int max_cols)
+{
+    const wchar_t *p = *pp;
+    int c = 0;
+    if (!p || !*p) return 0;
+
+    while (*p) {
+        wchar_t *buf = NULL;
+        size_t len = 0, cap = 64;
+        buf = (wchar_t *)malloc(cap * sizeof(wchar_t));
+        if (!buf) break;
+
+        if (*p == L'"') {
+            p++;
+            while (*p) {
+                if (*p == L'"') {
+                    if (p[1] == L'"') {
+                        if (len + 2 >= cap) { cap *= 2; buf = (wchar_t *)realloc(buf, cap * sizeof(wchar_t)); }
+                        if (buf) buf[len++] = L'"';
+                        p += 2;
+                    } else {
+                        p++;
+                        break;
+                    }
+                } else {
+                    if (len + 2 >= cap) { cap *= 2; buf = (wchar_t *)realloc(buf, cap * sizeof(wchar_t)); }
+                    if (buf) buf[len++] = *p;
+                    p++;
+                }
+            }
+            while (*p && *p != L',' && *p != L'\r' && *p != L'\n') p++;
+        } else {
+            while (*p && *p != L',' && *p != L'\r' && *p != L'\n') {
+                if (len + 2 >= cap) { cap *= 2; buf = (wchar_t *)realloc(buf, cap * sizeof(wchar_t)); }
+                if (buf) buf[len++] = *p;
+                p++;
+            }
+        }
+        if (buf) buf[len] = L'\0';
+        if (c < max_cols) cols[c++] = buf;
+        else free(buf);
+
+        if (*p == L',') {
+            p++;
+            if (*p == L'\0' || *p == L'\r' || *p == L'\n') {
+                if (c < max_cols) {
+                    cols[c] = (wchar_t *)calloc(1, sizeof(wchar_t));
+                    if (cols[c]) c++;
+                }
+                if (*p == L'\r') p++;
+                if (*p == L'\n') p++;
+                break;
+            }
+            continue;
+        }
+        if (*p == L'\r') p++;
+        if (*p == L'\n') p++;
+        break;
+    }
+
+    *pp = p;
+    return c;
+}
+
+static void csv_free_row(wchar_t **cols, int cnt)
+{
+    int i;
+    for (i = 0; i < cnt; i++) {
+        free(cols[i]);
+        cols[i] = NULL;
+    }
+}
+
+static void csv_apply_file_mtime(const wchar_t *path, int64_t unix_ts)
+{
+    HANDLE h;
+    ULARGE_INTEGER uli;
+    FILETIME ft;
+    if (!path || !path[0] || unix_ts <= 0) return;
+    uli.QuadPart = ((uint64_t)unix_ts * 10000000ULL) + 116444736000000000ULL;
+    ft.dwLowDateTime = uli.LowPart;
+    ft.dwHighDateTime = uli.HighPart;
+    h = CreateFileW(path, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        SetFileTime(h, NULL, NULL, &ft);
+        CloseHandle(h);
+    }
+}
+
+int cs_store_import_vant_csv(CsStore *st, const wchar_t *csv_path, int *imported_count)
+{
+    HANDLE h;
+    LARGE_INTEGER fsz;
+    char *raw = NULL;
+    DWORD rd = 0;
+    wchar_t *wtext = NULL;
+    const wchar_t *p;
+    wchar_t *cols[32];
+    int ncols, row_idx = 0, cnt = 0;
+    int col_title = -1, col_body = -1, col_updated = -1, col_created = -1, col_pinned = -1;
+    int has_header = 0;
+
+    if (imported_count) *imported_count = 0;
+    if (!st || !csv_path || !csv_path[0]) return 0;
+
+    h = CreateFileW(csv_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    if (!GetFileSizeEx(h, &fsz) || fsz.QuadPart <= 0 || fsz.QuadPart > 128LL * 1024LL * 1024LL) {
+        CloseHandle(h);
+        return 0;
+    }
+    raw = (char *)malloc((size_t)fsz.QuadPart + 1);
+    if (!raw) { CloseHandle(h); return 0; }
+    ReadFile(h, raw, (DWORD)fsz.QuadPart, &rd, NULL);
+    CloseHandle(h);
+    raw[rd] = '\0';
+
+    wtext = cs_decode_text_auto(raw, (size_t)rd);
+    free(raw);
+    if (!wtext) return 0;
+
+    p = wtext;
+    while (*p) {
+        int i;
+        memset(cols, 0, sizeof(cols));
+        ncols = csv_read_row(&p, cols, 32);
+        if (ncols <= 0) break;
+
+        /* Detect optional header row on row 0 */
+        if (row_idx == 0) {
+            int hdr_hits = 0;
+            for (i = 0; i < ncols; i++) {
+                const wchar_t *s = cols[i] ? cols[i] : L"";
+                if (wcslen(s) > 32 || wcschr(s, L'\n')) continue;
+                if (col_title < 0 && (_wcsicmp(s, L"title") == 0 || _wcsicmp(s, L"subject") == 0 ||
+                    csv_ci_contains(s, L"\u30BF\u30A4\u30C8\u30EB") || csv_ci_contains(s, L"\u898B\u51FA\u3057") ||
+                    csv_ci_contains(s, L"\u4EF6\u540D"))) {
+                    col_title = i; hdr_hits++;
+                } else if (col_body < 0 && (_wcsicmp(s, L"body") == 0 || _wcsicmp(s, L"content") == 0 ||
+                    _wcsicmp(s, L"text") == 0 || _wcsicmp(s, L"note") == 0 || _wcsicmp(s, L"memo") == 0 ||
+                    csv_ci_contains(s, L"\u672C\u6587") || csv_ci_contains(s, L"\u5185\u5BB9") ||
+                    csv_ci_contains(s, L"\u30E1\u30E2"))) {
+                    col_body = i; hdr_hits++;
+                } else if (col_updated < 0 && (csv_ci_contains(s, L"updat") || csv_ci_contains(s, L"modif") ||
+                    csv_ci_contains(s, L"\u66F4\u65B0"))) {
+                    col_updated = i; hdr_hits++;
+                } else if (col_created < 0 && (csv_ci_contains(s, L"creat") || csv_ci_contains(s, L"date") ||
+                    csv_ci_contains(s, L"\u4F5C\u6210") || csv_ci_contains(s, L"\u65E5\u6642"))) {
+                    col_created = i; hdr_hits++;
+                } else if (col_pinned < 0 && (csv_ci_contains(s, L"pin") || csv_ci_contains(s, L"star") ||
+                    csv_ci_contains(s, L"fav") || csv_ci_contains(s, L"\u30D4\u30F3"))) {
+                    col_pinned = i; hdr_hits++;
+                }
+            }
+            if (hdr_hits >= 1 && (col_body >= 0 || col_title >= 0)) {
+                has_header = 1;
+                csv_free_row(cols, ncols);
+                row_idx++;
+                continue;
+            }
+            col_title = col_body = col_updated = col_created = col_pinned = -1;
+        }
+
+        /* Extract title, body, timestamp, pinned for this row */
+        {
+            const wchar_t *r_title = NULL;
+            const wchar_t *r_body = NULL;
+            int64_t ts = 0;
+            int pinned = 0;
+
+            if (has_header) {
+                if (col_title >= 0 && col_title < ncols) r_title = cols[col_title];
+                if (col_body  >= 0 && col_body  < ncols) r_body  = cols[col_body];
+                if (col_updated >= 0 && col_updated < ncols) csv_parse_timestamp(cols[col_updated], &ts);
+                if (ts == 0 && col_created >= 0 && col_created < ncols) csv_parse_timestamp(cols[col_created], &ts);
+                if (col_pinned >= 0 && col_pinned < ncols && cols[col_pinned]) {
+                    const wchar_t *ps = cols[col_pinned];
+                    if (_wcsicmp(ps, L"1") == 0 || _wcsicmp(ps, L"true") == 0 || _wcsicmp(ps, L"yes") == 0)
+                        pinned = 1;
+                }
+            } else {
+                int text_cols[32], tcnt = 0;
+                for (i = 0; i < ncols; i++) {
+                    int64_t tmp_ts = 0;
+                    if (!cols[i] || !cols[i][0]) continue;
+                    if (csv_parse_timestamp(cols[i], &tmp_ts)) {
+                        if (tmp_ts > ts) ts = tmp_ts;
+                    } else if (!csv_is_short_id_or_flag(cols[i])) {
+                        text_cols[tcnt++] = i;
+                    }
+                }
+                if (tcnt == 1) {
+                    r_body = cols[text_cols[0]];
+                } else if (tcnt >= 2) {
+                    int best_b = text_cols[0];
+                    size_t best_len = wcslen(cols[best_b]);
+                    for (i = 1; i < tcnt; i++) {
+                        size_t l = wcslen(cols[text_cols[i]]);
+                        if (l > best_len) { best_len = l; best_b = text_cols[i]; }
+                    }
+                    r_body = cols[best_b];
+                    for (i = 0; i < tcnt; i++) {
+                        if (text_cols[i] != best_b && !wcschr(cols[text_cols[i]], L'\n')) {
+                            r_title = cols[text_cols[i]];
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if ((r_title && r_title[0]) || (r_body && r_body[0])) {
+                wchar_t title_buf[160];
+                wchar_t uniq_title[180];
+                const wchar_t *body_rest = r_body ? r_body : L"";
+                int idx, suffix = 2;
+
+                title_buf[0] = L'\0';
+                if (r_title && r_title[0]) {
+                    const wchar_t *s = r_title;
+                    size_t tl = 0;
+                    while (*s == L' ' || *s == L'\t' || *s == L'\r' || *s == L'\n') s++;
+                    while (s[tl] && s[tl] != L'\r' && s[tl] != L'\n' && tl < 120) tl++;
+                    while (tl > 0 && (s[tl - 1] == L' ' || s[tl - 1] == L'\t')) tl--;
+                    memcpy(title_buf, s, tl * sizeof(wchar_t));
+                    title_buf[tl] = L'\0';
+                } else if (r_body && r_body[0]) {
+                    const wchar_t *s = r_body;
+                    size_t tl = 0;
+                    while (*s == L' ' || *s == L'\t' || *s == L'\r' || *s == L'\n') s++;
+                    while (s[tl] && s[tl] != L'\r' && s[tl] != L'\n' && tl < 100) tl++;
+                    while (tl > 0 && (s[tl - 1] == L' ' || s[tl - 1] == L'\t')) tl--;
+                    memcpy(title_buf, s, tl * sizeof(wchar_t));
+                    title_buf[tl] = L'\0';
+                    /* Advance body_rest past the first line so title isn't duplicated */
+                    body_rest = s + tl;
+                    while (*body_rest == L' ' || *body_rest == L'\t') body_rest++;
+                    if (*body_rest == L'\r') body_rest++;
+                    if (*body_rest == L'\n') body_rest++;
+                }
+
+                if (!title_buf[0]) {
+                    _snwprintf(title_buf, 159, L"Note-%d", cnt + 1);
+                    title_buf[159] = L'\0';
+                }
+
+                wcsncpy(uniq_title, title_buf, 179);
+                uniq_title[179] = L'\0';
+                while (cs_store_find(st, uniq_title) >= 0 && suffix < 1000) {
+                    _snwprintf(uniq_title, 179, L"%ls (%d)", title_buf, suffix++);
+                    uniq_title[179] = L'\0';
+                }
+
+                /* Normalize lone \n to \r\n for Win32 RichEdit */
+                {
+                    size_t blen = wcslen(body_rest);
+                    wchar_t *norm = (wchar_t *)malloc((blen * 2 + 4) * sizeof(wchar_t));
+                    size_t oi = 0, ii;
+                    if (norm) {
+                        for (ii = 0; ii < blen; ii++) {
+                            if (body_rest[ii] == L'\n' && (ii == 0 || body_rest[ii - 1] != L'\r'))
+                                norm[oi++] = L'\r';
+                            norm[oi++] = body_rest[ii];
+                        }
+                        norm[oi] = L'\0';
+                        idx = cs_store_create_or_open(st, uniq_title, norm);
+                        free(norm);
+                    } else {
+                        idx = cs_store_create_or_open(st, uniq_title, body_rest);
+                    }
+                }
+
+                if (idx >= 0 && idx < st->count) {
+                    if (pinned) st->pages[idx].pinned = 1;
+                    if (ts > 0) {
+                        st->pages[idx].updated = ts;
+                        if (!st->is_vault) {
+                            wchar_t fpath[MAX_PATH * 2];
+                            _snwprintf(fpath, MAX_PATH * 2 - 1, L"%ls\\%ls", st->notes_dir, st->pages[idx].filename);
+                            fpath[MAX_PATH * 2 - 1] = L'\0';
+                            csv_apply_file_mtime(fpath, ts);
+                        }
+                    }
+                    cnt++;
+                }
+            }
+        }
+
+        csv_free_row(cols, ncols);
+        row_idx++;
+    }
+
+    free(wtext);
+    if (cnt > 0) {
+        if (st->is_vault)
+            hn_vault_save(st);
+        else
+            save_pins_meta(st);
+    }
+    if (imported_count) *imported_count = cnt;
+    return (cnt > 0) ? 1 : 0;
+}

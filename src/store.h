@@ -153,6 +153,9 @@ int  cs_store_move_page_to_project(CsStore *st, int idx, const wchar_t *dst_note
 int  cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imported_count, int convert_to_md);
 int  cs_store_export_cosense_json(const CsStore *st, const wchar_t *json_path, int convert_md_to_cosense);
 
+/* VaNT (Vanilla Note Taker) / generic CSV note import */
+int  cs_store_import_vant_csv(CsStore *st, const wchar_t *csv_path, int *imported_count);
+
 /* Bidirectional syntax converters (caller frees returned UTF-16 buffer) */
 wchar_t *cs_convert_md_to_cosense(const wchar_t *text);
 wchar_t *cs_convert_cosense_to_md(const wchar_t *text);

@@ -138,6 +138,7 @@ enum {
     IDM_EXPORT_HTML = 2006,
     IDM_IMPORT_TEXT = 2007,
     IDM_IMPORT_OBSIDIAN = 2042,
+    IDM_IMPORT_CSV      = 2096,
     IDM_INSERT_TEXT = 2016,
     IDM_EDIT_GREP   = 2043,
     IDM_PROJ_NEW    = 2044,
@@ -5720,6 +5721,36 @@ static void paint_main(HWND hwnd)
 /* -------------------------------------------------------------------------
  * JSON Import / Export dialogs
  * ------------------------------------------------------------------------- */
+static void do_import_csv(void)
+{
+    OPENFILENAMEW ofn;
+    wchar_t path[MAX_PATH * 2] = L"";
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_app.hwnd;
+    ofn.lpstrFilter = L"CSV (*.csv)\0*.csv\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH * 2;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (GetOpenFileNameW(&ofn)) {
+        int cnt = 0;
+        flush_current_page();
+        if (cs_store_import_vant_csv(&g_app.store, path, &cnt)) {
+            wchar_t msg[128];
+            db_cache_sync_store(&g_app.db, &g_app.store);
+            _snwprintf(msg, 127, L"CSV \u304B\u3089 %d \u30DA\u30FC\u30B8\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002", cnt);
+            msg[127] = L'\0';
+            MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+            refresh_tree();
+            show_home();
+        } else {
+            MessageBoxW(g_app.hwnd,
+                        L"CSV \u304B\u3089\u53D6\u308A\u8FBC\u3081\u308B\u30E1\u30E2\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
+                        APP_TITLE, MB_OK | MB_ICONWARNING);
+        }
+    }
+}
+
 static void do_import_json(void)
 {
     OPENFILENAMEW ofn;
@@ -5980,6 +6011,7 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hFile, MF_STRING, IDM_EXPORT_HTML, L"HTML \u66F8\u304D\u51FA\u3057 (Android/\u30D6\u30E9\u30A6\u30B6\u7528)(&H)...");
     AppendMenuW(hFile, MF_STRING, IDM_IMPORT_JSON, L"Cosense JSON \u3092\u8AAD\u307F\u8FBC\u3080(&I)...");
+    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_CSV,  L"CSV \u3092\u8AAD\u307F\u8FBC\u3080(&C)...");
     AppendMenuW(hFile, MF_STRING, IDM_EXPORT_JSON, L"Cosense JSON \u3092\u66F8\u304D\u51FA\u3059(&E)...");
     AppendMenuW(hFile, MF_STRING, IDM_IMPORT_OBSIDIAN, L"Obsidian Vault \u30D5\u30A9\u30EB\u30C0\u3092\u8AAD\u307F\u8FBC\u3080(&V)...");
     AppendMenuW(hFile, MF_STRING, IDM_IMPORT_TEXT, L"Markdown / .sb / \u30C6\u30AD\u30B9\u30C8\u3092\u65B0\u898F\u30DA\u30FC\u30B8\u3068\u3057\u3066\u53D6\u308A\u8FBC\u3080(&T)...");
@@ -6919,6 +6951,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_IMPORT_JSON:
             do_import_json();
             break;
+        case IDM_IMPORT_CSV:
+            do_import_csv();
+            break;
         case IDM_EXPORT_JSON:
             do_export_json();
             break;
@@ -7181,6 +7216,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     flush_current_page();
                     if (cs_store_import_cosense_json(&g_app.store, fpath, &cnt, conv_md)) {
                         db_cache_sync_store(&g_app.db, &g_app.store);
+                        show_home();
+                    }
+                } else if (ext && _wcsicmp(ext, L".csv") == 0) {
+                    int cnt = 0;
+                    flush_current_page();
+                    if (cs_store_import_vant_csv(&g_app.store, fpath, &cnt)) {
+                        wchar_t msg[128];
+                        db_cache_sync_store(&g_app.db, &g_app.store);
+                        _snwprintf(msg, 127, L"CSV \u304B\u3089 %d \u30DA\u30FC\u30B8\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002", cnt);
+                        msg[127] = L'\0';
+                        MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+                        refresh_tree();
                         show_home();
                     }
                 } else if (ext && (_wcsicmp(ext, L".md") == 0 || _wcsicmp(ext, L".sb") == 0 ||
