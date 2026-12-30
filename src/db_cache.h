@@ -55,4 +55,11 @@ int  db_cache_restore_all_to_dir(DbCache *db, const wchar_t *target_dir, int inc
 /* Online backup of SQLite DB to dest_db_path (safe while running). Returns 1 on success. */
 int  db_cache_backup_file(DbCache *db, const wchar_t *dest_db_path);
 
+/* Inspect DB stats (active pages, deleted/trash pages, revisions, total DB bytes) */
+void db_cache_get_stats(DbCache *db, int *out_active, int *out_deleted, int *out_revs, int64_t *out_bytes);
+
+/* Compact DB: optionally purge deleted pages & trim old revisions, then WAL checkpoint + VACUUM */
+int  db_cache_compact(DbCache *db, int purge_deleted, int keep_revs_per_page,
+                      int *out_purged_pages, int *out_purged_revs);
+
 #endif /* HOPNOTE_DB_CACHE_H */

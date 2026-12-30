@@ -118,6 +118,7 @@ enum {
     IDC_FMT_ATTACH = 1047,
     IDC_FMT_SNIP   = 1048,
     IDC_FMT_HELP   = 1049,
+    IDC_FMT_DEL    = 1050,
 
     /* Read-only mode action bar buttons */
     IDC_READ_EXTED  = 1080,
@@ -125,11 +126,12 @@ enum {
     IDC_READ_DUP    = 1082,
     IDC_READ_MOVE   = 1083,
     IDC_READ_ATTACH = 1084,
-    IDC_READ_HELP   = 1085
+    IDC_READ_DEL    = 1085,
+    IDC_READ_HELP   = 1086
 };
 
-#define FMT_BTN_COUNT  21
-#define READ_BTN_COUNT 6
+#define FMT_BTN_COUNT  22
+#define READ_BTN_COUNT 7
 
 enum {
     IDM_NEW_PAGE    = 2000,
@@ -154,6 +156,7 @@ enum {
     IDM_HK_SNIP        = 2095,
     IDM_DB_RESTORE_ALL = 2048,
     IDM_DB_BACKUP   = 2049,
+    IDM_DB_COMPACT  = 2097,
     IDM_CONV_TO_MD  = 2050,
     IDM_CONV_TO_CS  = 2051,
     IDM_OPEN_EXT_ED = 2017,
@@ -1618,6 +1621,57 @@ static void do_db_backup(void)
         } else {
             MessageBoxW(g_app.hwnd, L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONWARNING);
         }
+    }
+}
+
+static void do_db_compact(void)
+{
+    int act = 0, del = 0, rev = 0, p_pages = 0, p_revs = 0;
+    int64_t before_b = 0, after_b = 0;
+    wchar_t prompt[512];
+    int ans;
+
+    if (g_app.store.is_vault || !g_app.db.handle) {
+        MessageBoxW(g_app.hwnd,
+                    L"\u3053\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3067\u306F _hopnote.db \u3092\u4F7F\u7528\u3057\u3066\u3044\u307E\u305B\u3093\u3002",
+                    APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    flush_current_page();
+    db_cache_sync_store(&g_app.db, &g_app.store);
+    db_cache_get_stats(&g_app.db, &act, &del, &rev, &before_b);
+
+    _snwprintf(prompt, 511,
+               L"\u73FE\u5728\u306E DB \u72B6\u614B (_hopnote.db):\n"
+               L"\u30FB\u901A\u5E38\u30DA\u30FC\u30B8: %d \u4EF6 / \u524A\u9664\u6E08\u307F(\u30B4\u30DF\u7BB1): %d \u4EF6 / \u5C65\u6B74: %d \u4EF6\n"
+               L"\u30FB\u30B5\u30A4\u30BA: %lld KB\n\n"
+               L"\u30FB\u306F\u3044: \u30B4\u30DF\u7BB1\u3092\u5B8C\u5168\u6D88\u53BB\uFF0B\u53E4\u3044\u5C65\u6B74\u3092\u6574\u7406(\u5404\u30DA\u30FC\u30B8\u6700\u65B05\u4EF6)\u3057\u3066 VACUUM\n"
+               L"\u30FB\u3044\u3044\u3048: \u30B4\u30DF\u7BB1\u30FB\u5C65\u6B74\u306F\u6B8B\u3057\u305F\u307E\u307E VACUUM (\u7A7A\u304D\u9818\u57DF\u56DE\u53CE)\u306E\u307F\n"
+               L"\u30FB\u30AD\u30E3\u30F3\u30BB\u30EB: \u4E2D\u6B62",
+               act, del, rev, (long long)((before_b + 1023) / 1024));
+    prompt[511] = L'\0';
+
+    ans = MessageBoxW(g_app.hwnd, prompt, L"DB \u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316",
+                      MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (ans == IDCANCEL) return;
+
+    if (db_cache_compact(&g_app.db, (ans == IDYES) ? 1 : 0, (ans == IDYES) ? 5 : 0, &p_pages, &p_revs)) {
+        wchar_t done[256];
+        db_cache_get_stats(&g_app.db, NULL, NULL, NULL, &after_b);
+        _snwprintf(done, 255,
+                   L"DB \u306E\u30B3\u30F3\u30D1\u30AF\u30C8\u5316\u304C\u5B8C\u4E86\u3057\u307E\u3057\u305F\u3002\n"
+                   L"\u30FB\u5B8C\u5168\u524A\u9664: \u30DA\u30FC\u30B8 %d \u4EF6 / \u5C65\u6B74 %d \u4EF6\n"
+                   L"\u30FB\u30B5\u30A4\u30BA: %lld KB \u2192 %lld KB",
+                   p_pages, p_revs,
+                   (long long)((before_b + 1023) / 1024),
+                   (long long)((after_b + 1023) / 1024));
+        done[255] = L'\0';
+        refresh_tree();
+        MessageBoxW(g_app.hwnd, done, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+    } else {
+        MessageBoxW(g_app.hwnd, L"DB \u306E\u30B3\u30F3\u30D1\u30AF\u30C8\u5316\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002",
+                    APP_TITLE, MB_OK | MB_ICONWARNING);
     }
 }
 
@@ -5574,8 +5628,8 @@ static void layout_controls(void)
         int body_h = ch - top_y - hops_h;
         int att_cnt = cs_store_list_attachments(&g_app.store, current_page_doc_name(), NULL, NULL, 1);
         int att_h = (att_cnt > 0 && body_h > 120) ? 30 : 0;
-        static const int fwidths[FMT_BTN_COUNT] = { 56, 30, 30, 26, 26, 26, 26, 30, 34, 26, 44, 48, 42, 44, 68, 52, 24, 24, 42, 52, 24 };
-        static const int rwidths[READ_BTN_COUNT] = { 134, 134, 54, 122, 52, 26 };
+        static const int fwidths[FMT_BTN_COUNT] = { 56, 30, 30, 26, 26, 26, 26, 30, 34, 26, 44, 48, 42, 44, 68, 52, 24, 24, 42, 52, 24, 42 };
+        static const int rwidths[READ_BTN_COUNT] = { 134, 134, 54, 122, 52, 52, 26 };
         if (g_app.view_mode == VIEW_READ) {
             for (i = 0; i < FMT_BTN_COUNT; i++)
                 ShowWindow(g_app.h_fmt[i], SW_HIDE);
@@ -6097,6 +6151,7 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_EXT, L"\u5916\u90E8 DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u304B\u3089\u9078\u3093\u3067\u5FA9\u5143(&I)...");
     AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_ALL, L"DB \u304B\u3089\u5168\u30DA\u30FC\u30B8\u3092\u30D5\u30A9\u30EB\u30C0\u3078\u4E00\u62EC\u5FA9\u5143(&E)...");
     AppendMenuW(hProj, MF_STRING, IDM_DB_BACKUP,      L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u30D5\u30A1\u30A4\u30EB\u3092\u4FDD\u5B58(&B)...");
+    AppendMenuW(hProj, MF_STRING, IDM_DB_COMPACT,     L"DB \u3092\u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316 (\u30B4\u30DF\u7BB1\u5B8C\u5168\u6D88\u53BB)(&C)...");
     AppendMenuW(hProj, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hProj, MF_STRING, IDM_OPEN_FOLDER, L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)");
 
@@ -6203,7 +6258,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             static const wchar_t *flbls[FMT_BTN_COUNT] = {
                 L"MD", L"H1", L"H2", L"B", L"I", L"S", L"U",
                 L"\u2022", L"\u2611", L">", L"</>", L"\u30EA\u30F3\u30AF", L"#\u30BF\u30B0", L"\u753B\u50CF", L"\u672C\u6587\u8AAD\u8FBC",
-                L"\u4E88\u5B9A\u25BE", L"\u2191", L"\u2193", L"\u6DFB\u4ED8", L"\u5B9A\u578B\u25BE", L"?"
+                L"\u4E88\u5B9A\u25BE", L"\u2191", L"\u2193", L"\u6DFB\u4ED8", L"\u5B9A\u578B\u25BE", L"?", L"\u524A\u9664"
             };
             int i;
             for (i = 0; i < FMT_BTN_COUNT; i++) {
@@ -6218,6 +6273,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     L"\u8907\u88FD",
                     L"\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u79FB\u52D5\u25BE",
                     L"\u6DFB\u4ED8",
+                    L"\u524A\u9664",
                     L"?"
                 };
                 for (i = 0; i < READ_BTN_COUNT; i++) {
@@ -6292,12 +6348,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[18],  L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/<\u30C9\u30AD\u30E5\u30E1\u30F3\u30C8\u540D>/)");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[19],  L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u3092\u633F\u5165 (snippets/ \u30FB\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u306F Ctrl+Alt+I)");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[20],  L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u958B\u304F [F1 / Ctrl+/]");
+            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[21],  L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664 (\u30B4\u30DF\u7BB1\u5C65\u6B74\u3078\u9000\u907F)");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[0], L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F [Ctrl+E]");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[1], L"1\u30DA\u30A4\u30F3 WYSIWYG \u7DE8\u96C6\u30E2\u30FC\u30C9\u306B\u5207\u308A\u66FF\u3048");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[2], L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u8907\u88FD");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[3], L"\u5225\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3078\u79FB\u52D5 (\u753B\u50CF\u30FB\u6DFB\u4ED8\u3082\u540C\u68B1\u79FB\u52D5)");
             add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[4], L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/)");
-            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[5], L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u958B\u304F [F1 / Ctrl+/]");
+            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[5], L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664 (\u30B4\u30DF\u7BB1\u5C65\u6B74\u3078\u9000\u907F)");
+            add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[6], L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u958B\u304F [F1 / Ctrl+/]");
         }
 
         tray_add(hwnd);
@@ -6727,6 +6785,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_DB_BACKUP:
             do_db_backup();
             break;
+        case IDM_DB_COMPACT:
+            do_db_compact();
+            break;
         case IDM_CONV_TO_MD:
             do_convert_current_page(1);
             break;
@@ -6915,6 +6976,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDC_FMT_HELP:
         case IDC_READ_HELP:
             show_cheatsheet_window();
+            break;
+        case IDC_FMT_DEL:
+        case IDC_READ_DEL:
+            SendMessageW(hwnd, WM_COMMAND, IDM_DELETE_PAGE, 0);
             break;
         case IDC_READ_EXTED:
         case IDM_OPEN_EXT_ED: {

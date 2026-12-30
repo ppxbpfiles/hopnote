@@ -763,3 +763,100 @@ wchar_t *db_cache_load_page_body(DbCache *db, int64_t rowid, wchar_t *out_title,
     sqlite3_finalize(stmt);
     return body;
 }
+
+static int64_t db_file_size_bytes(const wchar_t *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    ULARGE_INTEGER uli;
+    if (!path || !path[0]) return 0;
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &fad)) return 0;
+    uli.LowPart = fad.nFileSizeLow;
+    uli.HighPart = fad.nFileSizeHigh;
+    return (int64_t)uli.QuadPart;
+}
+
+void db_cache_get_stats(DbCache *db, int *out_active, int *out_deleted, int *out_revs, int64_t *out_bytes)
+{
+    sqlite3 *sq;
+    sqlite3_stmt *stmt = NULL;
+    int act = 0, del = 0, rev = 0;
+    int64_t bytes = 0;
+
+    if (out_active)  *out_active = 0;
+    if (out_deleted) *out_deleted = 0;
+    if (out_revs)    *out_revs = 0;
+    if (out_bytes)   *out_bytes = 0;
+    if (!db || !db->handle) return;
+    sq = (sqlite3 *)db->handle;
+
+    if (sqlite3_prepare_v2(sq, "SELECT COUNT(*) FROM pages WHERE deleted = 0;", -1, &stmt, NULL) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) act = sqlite3_column_int(stmt, 0);
+        sqlite3_finalize(stmt);
+    }
+    if (sqlite3_prepare_v2(sq, "SELECT COUNT(*) FROM pages WHERE deleted != 0;", -1, &stmt, NULL) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) del = sqlite3_column_int(stmt, 0);
+        sqlite3_finalize(stmt);
+    }
+    if (sqlite3_prepare_v2(sq, "SELECT COUNT(*) FROM revisions;", -1, &stmt, NULL) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) rev = sqlite3_column_int(stmt, 0);
+        sqlite3_finalize(stmt);
+    }
+    bytes = db_file_size_bytes(db->db_path);
+    {
+        wchar_t wal_path[MAX_PATH * 2 + 8];
+        _snwprintf(wal_path, MAX_PATH * 2 + 7, L"%ls-wal", db->db_path);
+        wal_path[MAX_PATH * 2 + 7] = L'\0';
+        bytes += db_file_size_bytes(wal_path);
+    }
+
+    if (out_active)  *out_active = act;
+    if (out_deleted) *out_deleted = del;
+    if (out_revs)    *out_revs = rev;
+    if (out_bytes)   *out_bytes = bytes;
+}
+
+int db_cache_compact(DbCache *db, int purge_deleted, int keep_revs_per_page,
+                     int *out_purged_pages, int *out_purged_revs)
+{
+    sqlite3 *sq;
+    int p_pages = 0, p_revs = 0;
+
+    if (out_purged_pages) *out_purged_pages = 0;
+    if (out_purged_revs)  *out_purged_revs = 0;
+    if (!db || !db->handle) return 0;
+    sq = (sqlite3 *)db->handle;
+
+    if (purge_deleted) {
+        sqlite3_exec(sq, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
+        if (sqlite3_exec(sq, "DELETE FROM pages WHERE deleted != 0;", NULL, NULL, NULL) == SQLITE_OK)
+            p_pages += sqlite3_changes(sq);
+        if (sqlite3_exec(sq,
+                "DELETE FROM revisions WHERE reason = 'delete' OR "
+                "filename NOT IN (SELECT filename FROM pages WHERE deleted = 0);",
+                NULL, NULL, NULL) == SQLITE_OK)
+            p_revs += sqlite3_changes(sq);
+        if (keep_revs_per_page > 0) {
+            char sql[256];
+            snprintf(sql, sizeof(sql),
+                "DELETE FROM revisions WHERE id NOT IN ("
+                "SELECT id FROM ("
+                "SELECT id, ROW_NUMBER() OVER (PARTITION BY filename ORDER BY saved_at DESC, id DESC) AS rn "
+                "FROM revisions) WHERE rn <= %d);",
+                keep_revs_per_page);
+            if (sqlite3_exec(sq, sql, NULL, NULL, NULL) == SQLITE_OK)
+                p_revs += sqlite3_changes(sq);
+        }
+        sqlite3_exec(sq, "COMMIT;", NULL, NULL, NULL);
+    }
+
+    if (db->fts5_ready)
+        sqlite3_exec(sq, "INSERT INTO pages_fts(pages_fts) VALUES('optimize');", NULL, NULL, NULL);
+    sqlite3_exec(sq, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
+    if (sqlite3_exec(sq, "VACUUM;", NULL, NULL, NULL) != SQLITE_OK)
+        return 0;
+    sqlite3_exec(sq, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
+
+    if (out_purged_pages) *out_purged_pages = p_pages;
+    if (out_purged_revs)  *out_purged_revs = p_revs;
+    return 1;
+}
