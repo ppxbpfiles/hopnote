@@ -30,6 +30,7 @@
 #include <time.h>
 
 #define APP_TITLE       L"HopNote"
+#define TR(ja, en)      (g_app.ui_lang ? (en) : (ja))
 #define TIMER_AUTOSAVE  1
 #define TIMER_STYLE     2
 #define TIMER_FILTER_HIST 3
@@ -190,6 +191,8 @@ enum {
     IDM_CTX_IMG_DEL_REF     = 2468,
     IDM_CTX_IMG_DEL_FILE    = 2469,
     IDM_PROJ_CLEAN_UNUSED_IMAGES = 2470,
+    IDM_LANG_JA            = 2471,
+    IDM_LANG_EN            = 2472,
     IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
@@ -336,6 +339,7 @@ typedef struct App {
     int         theme_id;
     int         dark_mode;
     int         bevel_style;
+    int         ui_lang;         /* 0=Japanese, 1=English */
     int         fmt_syntax;      /* 0=Markdown, 1=Cosense */
     int         show_tree;       /* 1=left tree pane visible, 0=hidden */
     int         tree_w;          /* left tree pane width */
@@ -511,6 +515,7 @@ static void load_ini(wchar_t *notes_dir, size_t cap)
                                                  g_app.dark_mode ? CS_THEME_DARK : CS_THEME_LIGHT, ini);
     if (g_app.theme_id < 0 || g_app.theme_id >= CS_THEME_COUNT) g_app.theme_id = CS_THEME_LIGHT;
     g_app.bevel_style = GetPrivateProfileIntW(L"hopnote", L"BevelStyle", 0, ini) ? 1 : 0;
+    g_app.ui_lang = GetPrivateProfileIntW(L"hopnote", L"UiLang", 0, ini) ? 1 : 0;
     g_app.view_mode = (int)GetPrivateProfileIntW(L"hopnote", L"ViewMode", VIEW_READ, ini);
     if (g_app.view_mode < 0 || g_app.view_mode > 2) g_app.view_mode = VIEW_READ;
     g_app.sort_mode = (int)GetPrivateProfileIntW(L"hopnote", L"SortMode", CS_SORT_UPDATED, ini);
@@ -586,6 +591,7 @@ static void save_ini(void)
     _snwprintf(num, 15, L"%d", g_app.theme_id);
     WritePrivateProfileStringW(L"hopnote", L"ThemeId", num, ini);
     WritePrivateProfileStringW(L"hopnote", L"BevelStyle", g_app.bevel_style ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"hopnote", L"UiLang", g_app.ui_lang ? L"1" : L"0", ini);
     _snwprintf(num, 15, L"%d", g_app.view_mode);
     WritePrivateProfileStringW(L"hopnote", L"ViewMode", num, ini);
     _snwprintf(num, 15, L"%d", g_app.sort_mode);
@@ -3347,8 +3353,8 @@ static void refresh_tree(void)
     if (g_app.tree_initialized) {
         tree_collect_expanded_rec(TreeView_GetRoot(g_app.h_tree), &exp_state);
     } else {
-        /* First build only: expand "すべて" by default; keep other groups collapsed */
-        wcscpy(exp_state.keys[exp_state.cnt++], L"\u3059\u3079\u3066");
+        /* First build only: expand "すべて" / "All" by default; keep other groups collapsed */
+        wcscpy(exp_state.keys[exp_state.cnt++], TR(L"\u3059\u3079\u3066", L"All"));
         g_app.tree_initialized = 1;
     }
 
@@ -3370,7 +3376,7 @@ static void refresh_tree(void)
         if (g_app.store.pages[order[i]].pinned) pin_cnt++;
     if (pin_cnt > 0) {
         HTREEITEM h_pin;
-        _snwprintf(lbl, 159, L"\u30D4\u30F3\u7559\u3081 (%d)", pin_cnt);
+        _snwprintf(lbl, 159, L"%ls (%d)", TR(L"\u30D4\u30F3\u7559\u3081", L"Pinned"), pin_cnt);
         lbl[159] = L'\0';
         h_pin = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_PIN);
         for (i = 0; i < n; i++) {
@@ -3386,7 +3392,7 @@ static void refresh_tree(void)
         int rcnt = cs_store_get_recent_accessed(&g_app.store, rec, 20);
         if (rcnt > 0) {
             HTREEITEM h_rec;
-            _snwprintf(lbl, 159, L"\u6700\u8FD1\u898B\u305F\u30DA\u30FC\u30B8 (%d)", rcnt);
+            _snwprintf(lbl, 159, L"%ls (%d)", TR(L"\u6700\u8FD1\u898B\u305F\u30DA\u30FC\u30B8", L"Recent"), rcnt);
             lbl[159] = L'\0';
             h_rec = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_RECENT);
             for (i = 0; i < rcnt; i++) {
@@ -3396,7 +3402,7 @@ static void refresh_tree(void)
     }
 
     /* 2. All pages with '/' hierarchy */
-    _snwprintf(lbl, 159, L"\u3059\u3079\u3066 (%d)", n);
+    _snwprintf(lbl, 159, L"%ls (%d)", TR(L"\u3059\u3079\u3066", L"All"), n);
     lbl[159] = L'\0';
     h_all = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_FOLDER);
     for (i = 0; i < n; i++) {
@@ -3439,7 +3445,7 @@ static void refresh_tree(void)
     if (tag_cnt > 0) {
         HTREEITEM h_tags;
         qsort(tags, (size_t)tag_cnt, sizeof(TreeGroup), cmp_tree_group_asc);
-        _snwprintf(lbl, 159, L"\u30BF\u30B0\u5225 (%d)", tag_cnt);
+        _snwprintf(lbl, 159, L"%ls (%d)", TR(L"\u30BF\u30B0\u5225", L"Tags"), tag_cnt);
         lbl[159] = L'\0';
         h_tags = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_TAG);
         for (i = 0; i < tag_cnt; i++) {
@@ -3460,7 +3466,7 @@ static void refresh_tree(void)
     if (mon_cnt > 0) {
         HTREEITEM h_mons;
         qsort(months, (size_t)mon_cnt, sizeof(TreeGroup), cmp_tree_group_desc);
-        _snwprintf(lbl, 159, L"\u66F4\u65B0\u6708\u5225 (%d)", mon_cnt);
+        _snwprintf(lbl, 159, L"%ls (%d)", TR(L"\u66F4\u65B0\u6708\u5225", L"By Month"), mon_cnt);
         lbl[159] = L'\0';
         h_mons = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_CAL);
         for (i = 0; i < mon_cnt; i++) {
@@ -4047,13 +4053,22 @@ static void update_status_bar(void)
                            : (g_app.store.default_ext == CS_EXT_TXT) ? L".txt" : L".md";
     if (!g_app.h_status) return;
     if (g_app.on_home || g_app.cur_page < 0 || g_app.cur_page >= g_app.store.count) {
-        _snwprintf(sb, 255, L" \u30DA\u30FC\u30B8\u6570: %d  |  \u65B0\u898F\u4FDD\u5B58\u5F62\u5F0F: %ls  |  notes: %ls",
-                   g_app.store.count, ext_lbl, g_app.store.notes_dir);
+        if (g_app.ui_lang)
+            _snwprintf(sb, 255, L" Pages: %d  |  Default Format: %ls  |  notes: %ls",
+                       g_app.store.count, ext_lbl, g_app.store.notes_dir);
+        else
+            _snwprintf(sb, 255, L" \u30DA\u30FC\u30B8\u6570: %d  |  \u65B0\u898F\u4FDD\u5B58\u5F62\u5F0F: %ls  |  notes: %ls",
+                       g_app.store.count, ext_lbl, g_app.store.notes_dir);
     } else {
         const CsPage *p = &g_app.store.pages[g_app.cur_page];
-        _snwprintf(sb, 255, L" %ls%ls  |  \u30EA\u30F3\u30AF: %d / \u88AB\u30EA\u30F3\u30AF: %d  |  Ctrl+V: \u753B\u50CF\u8CBC\u4ED8 / F3: \u30EA\u30F3\u30AF\u79FB\u52D5",
-                   p->filename, g_app.dirty ? L" (\u7DE8\u96C6\u4E2D)" : L" (\u4FDD\u5B58\u6E08)",
-                   p->link_cnt, p->backlink_cnt);
+        if (g_app.ui_lang)
+            _snwprintf(sb, 255, L" %ls%ls  |  Links: %d / Backlinks: %d  |  Ctrl+V: Paste Image / F3: Jump Link",
+                       p->filename, g_app.dirty ? L" (Modified)" : L" (Saved)",
+                       p->link_cnt, p->backlink_cnt);
+        else
+            _snwprintf(sb, 255, L" %ls%ls  |  \u30EA\u30F3\u30AF: %d / \u88AB\u30EA\u30F3\u30AF: %d  |  Ctrl+V: \u753B\u50CF\u8CBC\u4ED8 / F3: \u30EA\u30F3\u30AF\u79FB\u52D5",
+                       p->filename, g_app.dirty ? L" (\u7DE8\u96C6\u4E2D)" : L" (\u4FDD\u5B58\u6E08)",
+                       p->link_cnt, p->backlink_cnt);
     }
     sb[255] = L'\0';
     SetWindowTextW(g_app.h_status, sb);
@@ -4082,6 +4097,8 @@ static void update_menu_checks(void)
     CheckMenuItem(g_app.h_menubar, IDM_EXT_MD,     MF_BYCOMMAND | (g_app.store.default_ext == CS_EXT_MD  ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_EXT_SB,     MF_BYCOMMAND | (g_app.store.default_ext == CS_EXT_SB  ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_EXT_TXT,    MF_BYCOMMAND | (g_app.store.default_ext == CS_EXT_TXT ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_app.h_menubar, IDM_LANG_JA,    MF_BYCOMMAND | (g_app.ui_lang == 0 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_app.h_menubar, IDM_LANG_EN,    MF_BYCOMMAND | (g_app.ui_lang == 1 ? MF_CHECKED : MF_UNCHECKED));
     {
         int on_page = (!g_app.on_home && g_app.cur_page >= 0 && g_app.cur_page < g_app.store.count);
         int pinned = on_page ? g_app.store.pages[g_app.cur_page].pinned : 0;
@@ -7295,131 +7312,212 @@ static HMENU create_main_menubar(void)
     HMENU hProj  = CreatePopupMenu();
     HMENU hSet  = CreatePopupMenu();
     HMENU hExt  = CreatePopupMenu();
+    HMENU hLang = CreatePopupMenu();
     HMENU hHk   = CreatePopupMenu();
     HMENU hHelp = CreatePopupMenu();
 
-    AppendMenuW(hFile, MF_STRING, IDM_NEW_PAGE,    L"\u65B0\u898F\u30DA\u30FC\u30B8(&N)\tCtrl+N");
-    AppendMenuW(hFile, MF_STRING, IDM_NEW_EXT_ED,  L"\u65B0\u898F\u30DA\u30FC\u30B8\u3092\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u4F5C\u6210(&W)...\tCtrl+Shift+N");
-    AppendMenuW(hFile, MF_STRING, IDM_CLIP_SCRAP,  L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2(&C)\tCtrl+Alt+V");
-    AppendMenuW(hFile, MF_STRING, IDM_CLIP_WATCH,  L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u81EA\u52D5\u76E3\u8996 (Ctrl+C \u3067\u81EA\u52D5\u53D6\u8FBC)");
-    AppendMenuW(hFile, MF_STRING, IDM_OPEN_EXT_ED, L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F(&E)\tCtrl+E");
-    AppendMenuW(hFile, MF_STRING, IDM_DUPLICATE_PAGE, L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u8907\u88FD(&U)...");
-    AppendMenuW(hFile, MF_STRING, IDM_MOVE_TO_PROJ,   L"\u5225\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3078\u79FB\u52D5 (\u753B\u50CF\u3082\u79FB\u52D5)(&M)...");
-    AppendMenuW(hFile, MF_STRING, IDM_ATTACH_FILE,    L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/)(&A)...");
-    AppendMenuW(hFile, MF_STRING, IDM_DELETE_PAGE, L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664(&D)");
+    AppendMenuW(hFile, MF_STRING, IDM_NEW_PAGE,       TR(L"\u65B0\u898F\u30DA\u30FC\u30B8(&N)\tCtrl+N", L"New Page(&N)\tCtrl+N"));
+    AppendMenuW(hFile, MF_STRING, IDM_NEW_EXT_ED,     TR(L"\u65B0\u898F\u30DA\u30FC\u30B8\u3092\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u4F5C\u6210(&W)...\tCtrl+Shift+N", L"New Page in External Editor(&W)...\tCtrl+Shift+N"));
+    AppendMenuW(hFile, MF_STRING, IDM_CLIP_SCRAP,     TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2(&C)\tCtrl+Alt+V", L"New Note from Clipboard(&C)\tCtrl+Alt+V"));
+    AppendMenuW(hFile, MF_STRING, IDM_CLIP_WATCH,     TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u81EA\u52D5\u76E3\u8996 (Ctrl+C \u3067\u81EA\u52D5\u53D6\u8FBC)", L"Auto-Watch Clipboard (Capture on Ctrl+C)"));
+    AppendMenuW(hFile, MF_STRING, IDM_OPEN_EXT_ED,    TR(L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F(&E)\tCtrl+E", L"Open in External Editor(&E)\tCtrl+E"));
+    AppendMenuW(hFile, MF_STRING, IDM_DUPLICATE_PAGE, TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u8907\u88FD(&U)...", L"Duplicate Page(&U)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_MOVE_TO_PROJ,   TR(L"\u5225\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3078\u79FB\u52D5 (\u753B\u50CF\u3082\u79FB\u52D5)(&M)...", L"Move to Another Project(&M)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_ATTACH_FILE,    TR(L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/)(&A)...", L"Attach File (assets/)(&A)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_DELETE_PAGE,    TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664(&D)", L"Delete Page(&D)"));
     AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_HTML, L"HTML \u66F8\u304D\u51FA\u3057 (Android/\u30D6\u30E9\u30A6\u30B6\u7528)(&H)...");
-    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_TEXTPACK, L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 TextPack (.textpack) \u3067\u66F8\u304D\u51FA\u3059(&P)...");
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_TEXTPACK, L"TextPack (.textpack / .mdz) \u3092\u8AAD\u307F\u8FBC\u3080...");
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_JSON, L"Cosense JSON \u3092\u8AAD\u307F\u8FBC\u3080(&I)...");
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_CSV,  L"CSV \u3092\u8AAD\u307F\u8FBC\u3080(&C)...");
-    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_JSON, L"Cosense JSON \u3092\u66F8\u304D\u51FA\u3059(&E)...");
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_OBSIDIAN, L"Obsidian Vault \u30D5\u30A9\u30EB\u30C0\u3092\u8AAD\u307F\u8FBC\u3080(&V)...");
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_TEXT, L"Markdown / .sb / \u30C6\u30AD\u30B9\u30C8\u3092\u65B0\u898F\u30DA\u30FC\u30B8\u3068\u3057\u3066\u53D6\u308A\u8FBC\u3080(&T)...");
-    AppendMenuW(hFile, MF_STRING, IDM_INSERT_TEXT, L"\u73FE\u5728\u306E\u30DA\u30FC\u30B8\u672C\u6587\u3078\u30C6\u30AD\u30B9\u30C8\u3092\u633F\u5165(&M)...");
+    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_HTML,    TR(L"HTML \u66F8\u304D\u51FA\u3057 (Android/\u30D6\u30E9\u30A6\u30B6\u7528)(&H)...", L"Export HTML (Mobile/Browser)(&H)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_TEXTPACK,TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 TextPack (.textpack) \u3067\u66F8\u304D\u51FA\u3059(&P)...", L"Export Page as TextPack (.textpack)(&P)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_TEXTPACK,TR(L"TextPack (.textpack / .mdz) \u3092\u8AAD\u307F\u8FBC\u3080...", L"Import TextPack (.textpack / .mdz)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_JSON,    TR(L"Cosense JSON \u3092\u8AAD\u307F\u8FBC\u3080(&I)...", L"Import Cosense JSON(&I)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_CSV,     TR(L"CSV \u3092\u8AAD\u307F\u8FBC\u3080(&C)...", L"Import CSV(&C)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_JSON,    TR(L"Cosense JSON \u3092\u66F8\u304D\u51FA\u3059(&E)...", L"Export Cosense JSON(&E)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_OBSIDIAN,TR(L"Obsidian Vault \u30D5\u30A9\u30EB\u30C0\u3092\u8AAD\u307F\u8FBC\u3080(&V)...", L"Import Obsidian Vault Folder(&V)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_TEXT,    TR(L"Markdown / .sb / \u30C6\u30AD\u30B9\u30C8\u3092\u65B0\u898F\u30DA\u30FC\u30B8\u3068\u3057\u3066\u53D6\u308A\u8FBC\u3080(&T)...", L"Import Markdown / .sb / Text as New Page(&T)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_INSERT_TEXT,    TR(L"\u73FE\u5728\u306E\u30DA\u30FC\u30B8\u672C\u6587\u3078\u30C6\u30AD\u30B9\u30C8\u3092\u633F\u5165(&M)...", L"Insert Text File into Current Page(&M)..."));
     AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hFile, MF_STRING, IDM_OPEN_FILER,  L"\u30D5\u30A1\u30A4\u30E9\u30FC\u3067\u30ED\u30FC\u30AB\u30EB\u3092\u958B\u304F(&L)\tCtrl+Shift+O");
-    AppendMenuW(hFile, MF_STRING, IDM_OPEN_FOLDER, L"notes \u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)");
-    AppendMenuW(hFile, MF_STRING, IDM_RELOAD,      L"\u518D\u8AAD\u8FBC(&R)\tF5");
+    AppendMenuW(hFile, MF_STRING, IDM_OPEN_FILER,     TR(L"\u30D5\u30A1\u30A4\u30E9\u30FC\u3067\u30ED\u30FC\u30AB\u30EB\u3092\u958B\u304F(&L)\tCtrl+Shift+O", L"Open in External Filer(&L)\tCtrl+Shift+O"));
+    AppendMenuW(hFile, MF_STRING, IDM_OPEN_FOLDER,    TR(L"notes \u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)", L"Open notes Folder(&O)"));
+    AppendMenuW(hFile, MF_STRING, IDM_RELOAD,         TR(L"\u518D\u8AAD\u8FBC(&R)\tF5", L"Reload(&R)\tF5"));
     AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hFile, MF_STRING, IDM_EXIT,        L"\u7D42\u4E86(&X)\tAlt+F4");
+    AppendMenuW(hFile, MF_STRING, IDM_EXIT,           TR(L"\u7D42\u4E86(&X)\tAlt+F4", L"Exit(&X)\tAlt+F4"));
 
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_UNDO,   L"\u5143\u306B\u623B\u3059(&U)\tCtrl+Z");
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_REDO,   L"\u3084\u308A\u76F4\u3057(&R)\tCtrl+Y");
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_UNDO,      TR(L"\u5143\u306B\u623B\u3059(&U)\tCtrl+Z", L"Undo(&U)\tCtrl+Z"));
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_REDO,      TR(L"\u3084\u308A\u76F4\u3057(&R)\tCtrl+Y", L"Redo(&R)\tCtrl+Y"));
     AppendMenuW(hEdit, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_CUT,    L"\u5207\u308A\u53D6\u308A(&T)\tCtrl+X");
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_COPY,   L"\u30B3\u30D4\u30FC(&C)\tCtrl+C");
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_PASTE,  L"\u8CBC\u308A\u4ED8\u3051 / \u753B\u50CF\u8CBC\u4ED8(&P)\tCtrl+V");
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_CUT,       TR(L"\u5207\u308A\u53D6\u308A(&T)\tCtrl+X", L"Cut(&T)\tCtrl+X"));
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_COPY,      TR(L"\u30B3\u30D4\u30FC(&C)\tCtrl+C", L"Copy(&C)\tCtrl+C"));
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_PASTE,     TR(L"\u8CBC\u308A\u4ED8\u3051 / \u753B\u50CF\u8CBC\u4ED8(&P)\tCtrl+V", L"Paste / Paste Image(&P)\tCtrl+V"));
     AppendMenuW(hEdit, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hEdit, MF_STRING, IDM_INSERT_IMG,  L"\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092\u633F\u5165(&G)...");
-    AppendMenuW(hEdit, MF_STRING, IDM_INSERT_HOWM, L"howm \u30EA\u30DE\u30A4\u30F3\u30C0\u633F\u5165 ([\u4ECA\u65E5]+ )(&D)\tCtrl+Shift+D");
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_INDENT, L"\u6BB5\u4E0B\u3052\tTab");
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_UNIND,  L"\u6BB5\u4E0A\u3052\tShift+Tab");
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_LINE_UP,   L"\u884C\u3092\u4E0A\u306B\u79FB\u52D5\tAlt+\u2191");
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_LINE_DOWN, L"\u884C\u3092\u4E0B\u306B\u79FB\u52D5\tAlt+\u2193");
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_JUMP,   L"\u30EA\u30F3\u30AF\u5148\u3078\u79FB\u52D5(&J)\tF3");
+    AppendMenuW(hEdit, MF_STRING, IDM_INSERT_IMG,     TR(L"\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092\u633F\u5165(&G)...", L"Insert Image File(&G)..."));
+    AppendMenuW(hEdit, MF_STRING, IDM_INSERT_HOWM,    TR(L"howm \u30EA\u30DE\u30A4\u30F3\u30C0\u633F\u5165 ([\u4ECA\u65E5]+ )(&D)\tCtrl+Shift+D", L"Insert howm Reminder ([Today]+ )(&D)\tCtrl+Shift+D"));
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_INDENT,    TR(L"\u6BB5\u4E0B\u3052\tTab", L"Indent\tTab"));
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_UNIND,     TR(L"\u6BB5\u4E0A\u3052\tShift+Tab", L"Unindent\tShift+Tab"));
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_LINE_UP,   TR(L"\u884C\u3092\u4E0A\u306B\u79FB\u52D5\tAlt+\u2191", L"Move Line Up\tAlt+\u2191"));
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_LINE_DOWN, TR(L"\u884C\u3092\u4E0B\u306B\u79FB\u52D5\tAlt+\u2193", L"Move Line Down\tAlt+\u2193"));
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_JUMP,      TR(L"\u30EA\u30F3\u30AF\u5148\u3078\u79FB\u52D5(&J)\tF3", L"Jump to Link(&J)\tF3"));
     AppendMenuW(hEdit, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_GREP,   L"\u5168\u6587 Grep \u691C\u7D22(&F)...\tCtrl+Shift+F");
+    AppendMenuW(hEdit, MF_STRING, IDM_EDIT_GREP,      TR(L"\u5168\u6587 Grep \u691C\u7D22(&F)...\tCtrl+Shift+F", L"Full-Text Grep Search(&F)...\tCtrl+Shift+F"));
     AppendMenuW(hEdit, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hEdit, MF_STRING, IDM_CONV_TO_MD,  L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 Markdown \u8A18\u6CD5\u3078\u5909\u63DB");
-    AppendMenuW(hEdit, MF_STRING, IDM_CONV_TO_CS,  L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 Cosense \u8A18\u6CD5\u3078\u5909\u63DB");
+    AppendMenuW(hEdit, MF_STRING, IDM_CONV_TO_MD,     TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 Markdown \u8A18\u6CD5\u3078\u5909\u63DB", L"Convert Page to Markdown Syntax"));
+    AppendMenuW(hEdit, MF_STRING, IDM_CONV_TO_CS,     TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 Cosense \u8A18\u6CD5\u3078\u5909\u63DB", L"Convert Page to Cosense Syntax"));
 
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOME,   L"\u30DB\u30FC\u30E0 (\u30AB\u30FC\u30C9\u4E00\u89A7)(&H)\tEsc");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOMELIST, L"\u30DB\u30FC\u30E0: \u30BF\u30A4\u30C8\u30EB\u4E00\u89A7\u8868\u793A(&I)");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_CALENDAR, L"\u30DB\u30FC\u30E0: \u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A(&K)");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_TREE,   L"\u30C4\u30EA\u30FC\u30DA\u30A4\u30F3\u3092\u8868\u793A(&L)\tCtrl+Shift+L");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOWM,   L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0)(&T)...\tCtrl+Shift+T");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_PAD,    L"\u7D19\u675F\u4ED8\u7B8B (\u30D1\u30E9\u30D1\u30E9\u30E1\u30E2)(&P)...\tCtrl+Shift+P");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_BACK,   L"\u623B\u308B(&B)\tAlt+\u2190");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_FWD,    L"\u9032\u3080(&F)\tAlt+\u2192");
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOME,      TR(L"\u30DB\u30FC\u30E0 (\u30AB\u30FC\u30C9\u4E00\u89A7)(&H)\tEsc", L"Home (Card Grid)(&H)\tEsc"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOMELIST,  TR(L"\u30DB\u30FC\u30E0: \u30BF\u30A4\u30C8\u30EB\u4E00\u89A7\u8868\u793A(&I)", L"Home: Title List View(&I)"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_CALENDAR,  TR(L"\u30DB\u30FC\u30E0: \u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A(&K)", L"Home: Monthly Calendar View(&K)"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_TREE,      TR(L"\u30C4\u30EA\u30FC\u30DA\u30A4\u30F3\u3092\u8868\u793A(&L)\tCtrl+Shift+L", L"Show Tree Pane(&L)\tCtrl+Shift+L"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOWM,      TR(L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0)(&T)...\tCtrl+Shift+T", L"Schedules & TODO (howm)(&T)...\tCtrl+Shift+T"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_PAD,       TR(L"\u7D19\u675F\u4ED8\u7B8B (\u30D1\u30E9\u30D1\u30E9\u30E1\u30E2)(&P)...\tCtrl+Shift+P", L"Sticky Pad(&P)...\tCtrl+Shift+P"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_BACK,      TR(L"\u623B\u308B(&B)\tAlt+\u2190", L"Back(&B)\tAlt+\u2190"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_FWD,       TR(L"\u9032\u3080(&F)\tAlt+\u2192", L"Forward(&F)\tAlt+\u2192"));
     AppendMenuW(hView, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_EDIT,   L"1\u30DA\u30A4\u30F3 WYSIWYG (\u65E2\u5B9A)");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_READ,   L"\u95B2\u89A7\u306E\u307F");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_SPLIT,  L"2\u30DA\u30A4\u30F3\u5206\u5272 (\u7DE8\u96C6\uFF0B\u30D7\u30EC\u30D3\u30E5\u30FC)");
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_EDIT,      TR(L"1\u30DA\u30A4\u30F3 WYSIWYG (\u65E2\u5B9A)", L"1-Pane WYSIWYG Edit"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_READ,      TR(L"\u95B2\u89A7\u306E\u307F", L"Read View Only"));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_SPLIT,     TR(L"2\u30DA\u30A4\u30F3\u5206\u5272 (\u7DE8\u96C6\uFF0B\u30D7\u30EC\u30D3\u30E5\u30FC)", L"2-Pane Split (Edit + Preview)"));
     AppendMenuW(hView, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_PIN,    L"\u30D4\u30F3\u7559\u3081(&P)");
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_PIN,       TR(L"\u30D4\u30F3\u7559\u3081(&P)", L"Pin Page(&P)"));
     {
         int ti;
         for (ti = 0; ti < CS_THEME_COUNT; ti++) {
             AppendMenuW(hTheme, MF_STRING, (UINT_PTR)(IDM_THEME_BASE + ti), cs_theme_name(ti));
         }
-        AppendMenuW(hView, MF_POPUP, (UINT_PTR)hTheme, L"\u30C6\u30FC\u30DE(&T)");
+        AppendMenuW(hView, MF_POPUP, (UINT_PTR)hTheme, TR(L"\u30C6\u30FC\u30DE(&T)", L"Theme(&T)"));
     }
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_BEVEL, L"90\u5E74\u4EE3 3D \u30D9\u30D9\u30EB\u8868\u793A(&3)");
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_BEVEL,     TR(L"90\u5E74\u4EE3 3D \u30D9\u30D9\u30EB\u8868\u793A(&3)", L"90s 3D Bevel Style(&3)"));
 
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_NEW,       L"\u65B0\u898F\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u4F5C\u6210(&N)...");
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_NEW_VAULT, L"\u6697\u53F7\u5316\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u4F5C\u6210 (\u5E73\u6587\u306A\u3057)(&V)...");
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_ADD,       L"\u65E2\u5B58\u30D5\u30A9\u30EB\u30C0\u3092\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3068\u3057\u3066\u8FFD\u52A0(&A)...");
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_REMOVE,    L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u30EA\u30B9\u30C8\u304B\u3089\u5916\u3059(&R)");
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_NEW,       TR(L"\u65B0\u898F\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u4F5C\u6210(&N)...", L"New Project(&N)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_NEW_VAULT, TR(L"\u6697\u53F7\u5316\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u4F5C\u6210 (\u5E73\u6587\u306A\u3057)(&V)...", L"New Encrypted Vault Project(&V)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_ADD,       TR(L"\u65E2\u5B58\u30D5\u30A9\u30EB\u30C0\u3092\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3068\u3057\u3066\u8FFD\u52A0(&A)...", L"Add Existing Folder as Project(&A)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_REMOVE,    TR(L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u30EA\u30B9\u30C8\u304B\u3089\u5916\u3059(&R)", L"Remove Current Project from List(&R)"));
     AppendMenuW(hProj, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_REV, L"\u5C65\u6B74\u30FB\u524A\u9664\u6E08\u307F\u30DA\u30FC\u30B8\u304B\u3089\u5FA9\u5143 (DB)(&H)...");
-    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_EXT, L"\u5916\u90E8 DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u304B\u3089\u9078\u3093\u3067\u5FA9\u5143(&I)...");
-    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_ALL, L"DB \u304B\u3089\u5168\u30DA\u30FC\u30B8\u3092\u30D5\u30A9\u30EB\u30C0\u3078\u4E00\u62EC\u5FA9\u5143(&E)...");
-    AppendMenuW(hProj, MF_STRING, IDM_DB_BACKUP,      L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u30D5\u30A1\u30A4\u30EB\u3092\u4FDD\u5B58(&B)...");
-    AppendMenuW(hProj, MF_STRING, IDM_EMPTY_TRASH,    L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...");
-    AppendMenuW(hProj, MF_STRING, IDM_DB_COMPACT,     L"DB \u3092\u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316 (\u30B4\u30DF\u7BB1\u5B8C\u5168\u6D88\u53BB)(&C)...");
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_REASSIGN_DATES, L"\u672C\u6587\u306E\u65E5\u4ED8\u304B\u3089\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066(&D)...");
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_CLEAN_UNUSED_IMAGES, L"\u672A\u4F7F\u7528\u306E\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092 Store \u304B\u3089\u524A\u9664(&G)...");
+    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_REV, TR(L"\u5C65\u6B74\u30FB\u524A\u9664\u6E08\u307F\u30DA\u30FC\u30B8\u304B\u3089\u5FA9\u5143 (DB)(&H)...", L"Restore from History / Trash (DB)(&H)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_EXT, TR(L"\u5916\u90E8 DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u304B\u3089\u9078\u3093\u3067\u5FA9\u5143(&I)...", L"Restore from External DB Backup(&I)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_ALL, TR(L"DB \u304B\u3089\u5168\u30DA\u30FC\u30B8\u3092\u30D5\u30A9\u30EB\u30C0\u3078\u4E00\u62EC\u5FA9\u5143(&E)...", L"Restore All Pages from DB(&E)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_DB_BACKUP,      TR(L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u30D5\u30A1\u30A4\u30EB\u3092\u4FDD\u5B58(&B)...", L"Save DB Backup File(&B)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_EMPTY_TRASH,    TR(L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...", L"Empty Trash (Permanent Delete)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_DB_COMPACT,     TR(L"DB \u3092\u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316 (\u30B4\u30DF\u7BB1\u5B8C\u5168\u6D88\u53BB)(&C)...", L"Compact DB (Purge Trash)(&C)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_REASSIGN_DATES,      TR(L"\u672C\u6587\u306E\u65E5\u4ED8\u304B\u3089\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066(&D)...", L"Reassign Dates from Note Body(&D)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_CLEAN_UNUSED_IMAGES, TR(L"\u672A\u4F7F\u7528\u306E\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092 Store \u304B\u3089\u524A\u9664(&G)...", L"Clean Unused Images from Store(&G)..."));
     AppendMenuW(hProj, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hProj, MF_STRING, IDM_OPEN_FOLDER, L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)");
+    AppendMenuW(hProj, MF_STRING, IDM_OPEN_FOLDER,    TR(L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)", L"Open Current Project Folder(&O)"));
 
+    AppendMenuW(hLang, MF_STRING, IDM_LANG_JA, L"\u65E5\u672C\u8A9E (Japanese)");
+    AppendMenuW(hLang, MF_STRING, IDM_LANG_EN, L"English");
+    AppendMenuW(hSet,  MF_POPUP,  (UINT_PTR)hLang, TR(L"\u8A00\u8A9E / Language(&L)", L"Language / \u8A00\u8A9E(&L)"));
+    AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
     AppendMenuW(hExt,  MF_STRING, IDM_EXT_MD,      L".md (Markdown)");
     AppendMenuW(hExt,  MF_STRING, IDM_EXT_SB,      L".sb (Scrapbox / Cosense)");
-    AppendMenuW(hExt,  MF_STRING, IDM_EXT_TXT,     L".txt (\u30C6\u30AD\u30B9\u30C8)");
-    AppendMenuW(hSet,  MF_POPUP,  (UINT_PTR)hExt,  L"\u65B0\u898F\u30DA\u30FC\u30B8\u306E\u4FDD\u5B58\u5F62\u5F0F(&E)");
+    AppendMenuW(hExt,  MF_STRING, IDM_EXT_TXT,     TR(L".txt (\u30C6\u30AD\u30B9\u30C8)", L".txt (Plain Text)"));
+    AppendMenuW(hSet,  MF_POPUP,  (UINT_PTR)hExt,  TR(L"\u65B0\u898F\u30DA\u30FC\u30B8\u306E\u4FDD\u5B58\u5F62\u5F0F(&E)", L"Default File Format(&E)"));
     AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_ED,  L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3092\u6307\u5B9A...");
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_ED,  L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (\u65E2\u5B9A\u30A2\u30D7\u30EA)");
+    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_ED,     TR(L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3092\u6307\u5B9A...", L"Set External Editor..."));
+    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_ED,     TR(L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (\u65E2\u5B9A\u30A2\u30D7\u30EA)", L"Clear External Editor (Default App)"));
     AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_FILER, L"\u5916\u90E8\u30D5\u30A1\u30A4\u30E9\u30FC\u3092\u6307\u5B9A...");
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_FILER, L"\u5916\u90E8\u30D5\u30A1\u30A4\u30E9\u30FC\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (Explorer)");
+    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_FILER,  TR(L"\u5916\u90E8\u30D5\u30A1\u30A4\u30E9\u30FC\u3092\u6307\u5B9A...", L"Set External Filer..."));
+    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_FILER,  TR(L"\u5916\u90E8\u30D5\u30A1\u30A4\u30E9\u30FC\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (Explorer)", L"Clear External Filer (Explorer)"));
     AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_VIEWER, L"\u5916\u90E8\u753B\u50CF\u30D3\u30E5\u30FC\u30A2\u3092\u6307\u5B9A...");
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_VIEWER, L"\u5916\u90E8\u753B\u50CF\u30D3\u30E5\u30FC\u30A2\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (\u65E2\u5B9A\u30A2\u30D7\u30EA)");
+    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_VIEWER, TR(L"\u5916\u90E8\u753B\u50CF\u30D3\u30E5\u30FC\u30A2\u3092\u6307\u5B9A...", L"Set External Image Viewer..."));
+    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_VIEWER, TR(L"\u5916\u90E8\u753B\u50CF\u30D3\u30E5\u30FC\u30A2\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (\u65E2\u5B9A\u30A2\u30D7\u30EA)", L"Clear External Image Viewer (Default App)"));
     AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_SUSIE_DIR, L"Susie \u30D7\u30E9\u30B0\u30A4\u30F3\u30D5\u30A9\u30EB\u30C0\u3092\u6307\u5B9A (*.sph)...");
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_SUSIE_DIR, L"Susie \u30D7\u30E9\u30B0\u30A4\u30F3\u30D5\u30A9\u30EB\u30C0\u6307\u5B9A\u3092\u30AF\u30EA\u30A2");
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_DLL_DIR,   L"\u5916\u90E8 DLL \u30D5\u30A9\u30EB\u30C0\u3092\u6307\u5B9A (onigmo / bregonig / migemo)...");
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_DLL_DIR,   L"\u5916\u90E8 DLL \u30D5\u30A9\u30EB\u30C0\u6307\u5B9A\u3092\u30AF\u30EA\u30A2");
+    AppendMenuW(hSet,  MF_STRING, IDM_SET_SUSIE_DIR,  TR(L"Susie \u30D7\u30E9\u30B0\u30A4\u30F3\u30D5\u30A9\u30EB\u30C0\u3092\u6307\u5B9A (*.sph)...", L"Set Susie Plugin Folder (*.sph)..."));
+    AppendMenuW(hSet,  MF_STRING, IDM_CLR_SUSIE_DIR,  TR(L"Susie \u30D7\u30E9\u30B0\u30A4\u30F3\u30D5\u30A9\u30EB\u30C0\u6307\u5B9A\u3092\u30AF\u30EA\u30A2", L"Clear Susie Plugin Folder"));
+    AppendMenuW(hSet,  MF_STRING, IDM_SET_DLL_DIR,    TR(L"\u5916\u90E8 DLL \u30D5\u30A9\u30EB\u30C0\u3092\u6307\u5B9A (onigmo / bregonig / migemo)...", L"Set External DLL Folder (onigmo / bregonig / migemo)..."));
+    AppendMenuW(hSet,  MF_STRING, IDM_CLR_DLL_DIR,    TR(L"\u5916\u90E8 DLL \u30D5\u30A9\u30EB\u30C0\u6307\u5B9A\u3092\u30AF\u30EA\u30A2", L"Clear External DLL Folder"));
     AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hHk,   MF_STRING, IDM_HK_SCRAP, L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u5373\u30B9\u30AF\u30E9\u30C3\u30D7...");
-    AppendMenuW(hHk,   MF_STRING, IDM_HK_PAD,   L"\u7D19\u675F\u4ED8\u7B8B...");
-    AppendMenuW(hHk,   MF_STRING, IDM_HK_HELP,  L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8...");
-    AppendMenuW(hHk,   MF_STRING, IDM_HK_SNIP,  L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u767A\u884C...");
-    AppendMenuW(hSet,  MF_POPUP,  (UINT_PTR)hHk, L"\u30B0\u30ED\u30FC\u30D0\u30EB\u30DB\u30C3\u30C8\u30AD\u30FC\u8A2D\u5B9A(&K)");
-    AppendMenuW(hSet,  MF_STRING, IDM_TRAY_MIN,      L"\u00D7\u30DC\u30BF\u30F3\u3067\u30BF\u30B9\u30AF\u30C8\u30EC\u30A4\u306B\u683C\u7D0D");
-    AppendMenuW(hSet,  MF_STRING, IDM_EXT_STATUS,    L"\u62E1\u5F35\u30D7\u30E9\u30B0\u30A4\u30F3\u30FBDLL \u8AAD\u8FBC\u72B6\u614B\u3092\u78BA\u8A8D...");
+    AppendMenuW(hHk,   MF_STRING, IDM_HK_SCRAP, TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u5373\u30B9\u30AF\u30E9\u30C3\u30D7...", L"Quick Clipboard Scrap..."));
+    AppendMenuW(hHk,   MF_STRING, IDM_HK_PAD,   TR(L"\u7D19\u675F\u4ED8\u7B8B...", L"Sticky Pad..."));
+    AppendMenuW(hHk,   MF_STRING, IDM_HK_HELP,  TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8...", L"Syntax Cheatsheet..."));
+    AppendMenuW(hHk,   MF_STRING, IDM_HK_SNIP,  TR(L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u767A\u884C...", L"Insert Snippet..."));
+    AppendMenuW(hSet,  MF_POPUP,  (UINT_PTR)hHk, TR(L"\u30B0\u30ED\u30FC\u30D0\u30EB\u30DB\u30C3\u30C8\u30AD\u30FC\u8A2D\u5B9A(&K)", L"Global Hotkeys(&K)"));
+    AppendMenuW(hSet,  MF_STRING, IDM_TRAY_MIN,       TR(L"\u00D7\u30DC\u30BF\u30F3\u3067\u30BF\u30B9\u30AF\u30C8\u30EC\u30A4\u306B\u683C\u7D0D", L"Minimize to Tray on Close"));
+    AppendMenuW(hSet,  MF_STRING, IDM_EXT_STATUS,     TR(L"\u62E1\u5F35\u30D7\u30E9\u30B0\u30A4\u30F3\u30FBDLL \u8AAD\u8FBC\u72B6\u614B\u3092\u78BA\u8A8D...", L"Check Loaded Plugins / DLLs..."));
 
-    AppendMenuW(hHelp, MF_STRING, IDM_HELP_KEYS,      L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 (\u30E2\u30FC\u30C9\u30EC\u30B9)(&K)\tF1");
-    AppendMenuW(hHelp, MF_STRING, IDM_HELP_OPEN_PROJ, L"help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8 (\u30AC\u30A4\u30C9) \u3092\u958B\u304F(&P)");
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_KEYS,      TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 (\u30E2\u30FC\u30C9\u30EC\u30B9)(&K)\tF1", L"Syntax Cheatsheet (Modeless)(&K)\tF1"));
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_OPEN_PROJ, TR(L"help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8 (\u30AC\u30A4\u30C9) \u3092\u958B\u304F(&P)", L"Open help Project (Guide)(&P)"));
 
-    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hFile, L"\u30D5\u30A1\u30A4\u30EB(&F)");
-    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hEdit, L"\u7DE8\u96C6(&E)");
-    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hView, L"\u8868\u793A(&V)");
-    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hProj, L"\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8(&P)");
-    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hSet,  L"\u8A2D\u5B9A(&S)");
-    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hHelp, L"\u30D8\u30EB\u30D7(&H)");
+    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hFile, TR(L"\u30D5\u30A1\u30A4\u30EB(&F)", L"File(&F)"));
+    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hEdit, TR(L"\u7DE8\u96C6(&E)", L"Edit(&E)"));
+    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hView, TR(L"\u8868\u793A(&V)", L"View(&V)"));
+    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hProj, TR(L"\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8(&P)", L"Project(&P)"));
+    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hSet,  TR(L"\u8A2D\u5B9A(&S)", L"Settings(&S)"));
+    AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hHelp, TR(L"\u30D8\u30EB\u30D7(&H)", L"Help(&H)"));
     return hBar;
+}
+
+static void refresh_localized_controls(void)
+{
+    int i;
+    g_app.rctx.ui_lang = g_app.ui_lang;
+
+    /* Sort combobox */
+    if (g_app.h_sort) {
+        SendMessageW(g_app.h_sort, CB_RESETCONTENT, 0, 0);
+        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)TR(L"\u66F4\u65B0\u65E5\u9806", L"Updated"));
+        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)TR(L"\u4F5C\u6210\u65E5\u9806", L"Created"));
+        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)TR(L"\u30BF\u30A4\u30C8\u30EB\u9806", L"Title"));
+        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)TR(L"\u30EA\u30F3\u30AF\u6570\u9806", L"Links"));
+        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)TR(L"\u6700\u8FD1\u898B\u305F\u9806", L"Recent"));
+        SendMessageW(g_app.h_sort, CB_SETCURSEL, (WPARAM)g_app.sort_mode, 0);
+    }
+
+    /* Formatting toolbar labels */
+    {
+        static const wchar_t *flbls_ja[FMT_BTN_COUNT] = {
+            L"MD", L"H1", L"H2", L"B", L"I", L"S", L"U",
+            L"\u2022", L"\u2611", L">", L"</>", L"\u30EA\u30F3\u30AF", L"#\u30BF\u30B0", L"\u753B\u50CF", L"\u672C\u6587\u8AAD\u8FBC",
+            L"\u4E88\u5B9A\u25BE", L"\u2191", L"\u2193", L"\u6DFB\u4ED8", L"\u5B9A\u578B\u25BE", L"?", L"\u524A\u9664"
+        };
+        static const wchar_t *flbls_en[FMT_BTN_COUNT] = {
+            L"MD", L"H1", L"H2", L"B", L"I", L"S", L"U",
+            L"\u2022", L"\u2611", L">", L"</>", L"Link", L"#Tag", L"Img", L"Insert",
+            L"Plan\u25BE", L"\u2191", L"\u2193", L"File", L"Snip\u25BE", L"?", L"Del"
+        };
+        const wchar_t **fl = g_app.ui_lang ? flbls_en : flbls_ja;
+        for (i = 1; i < FMT_BTN_COUNT; i++) {
+            if (g_app.h_fmt[i]) SetWindowTextW(g_app.h_fmt[i], fl[i]);
+        }
+    }
+
+    /* Read-only action bar labels */
+    {
+        static const wchar_t *rlbls_ja[READ_BTN_COUNT] = {
+            L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F",
+            L"\u5185\u8535\u30A8\u30C7\u30A3\u30BF\u3067\u7DE8\u96C6",
+            L"\u8907\u88FD",
+            L"\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u79FB\u52D5\u25BE",
+            L"\u6DFB\u4ED8",
+            L"\u524A\u9664",
+            L"?"
+        };
+        static const wchar_t *rlbls_en[READ_BTN_COUNT] = {
+            L"External Editor",
+            L"Built-in Editor",
+            L"Copy",
+            L"Move Project\u25BE",
+            L"Attach",
+            L"Delete",
+            L"?"
+        };
+        const wchar_t **rl = g_app.ui_lang ? rlbls_en : rlbls_ja;
+        for (i = 0; i < READ_BTN_COUNT; i++) {
+            if (g_app.h_read_btn[i]) SetWindowTextW(g_app.h_read_btn[i], rl[i]);
+        }
+    }
+}
+
+static void apply_ui_language(void)
+{
+    HMENU old_m = g_app.h_menubar;
+    g_app.rctx.ui_lang = g_app.ui_lang;
+    g_app.h_menubar = create_main_menubar();
+    SetMenu(g_app.hwnd, g_app.h_menubar);
+    if (old_m) DestroyMenu(old_m);
+    DrawMenuBar(g_app.hwnd);
+    refresh_localized_controls();
+    update_toolbar_labels();
+    update_window_title();
+    refresh_tree();
+    InvalidateRect(g_app.hwnd, NULL, TRUE);
 }
 
 static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -7545,12 +7643,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
         SendMessageW(g_app.h_editor, WM_SETFONT, (WPARAM)g_app.hfont_edit, TRUE);
 
-        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)L"\u66F4\u65B0\u65E5\u9806");
-        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)L"\u4F5C\u6210\u65E5\u9806");
-        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)L"\u30BF\u30A4\u30C8\u30EB\u9806");
-        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)L"\u30EA\u30F3\u30AF\u6570\u9806");
-        SendMessageW(g_app.h_sort, CB_ADDSTRING, 0, (LPARAM)L"\u6700\u8FD1\u898B\u305F\u9806");
-        SendMessageW(g_app.h_sort, CB_SETCURSEL, (WPARAM)g_app.sort_mode, 0);
+        refresh_localized_controls();
         refresh_project_combo();
 
         g_app.orig_editor_proc = (WNDPROC)SetWindowLongPtrW(g_app.h_editor, GWLP_WNDPROC, (LONG_PTR)editor_sub_proc);
@@ -8083,6 +8176,16 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             break;
         case IDM_PROJ_CLEAN_UNUSED_IMAGES:
             do_clean_unused_images();
+            break;
+        case IDM_LANG_JA:
+            g_app.ui_lang = 0;
+            save_ini();
+            apply_ui_language();
+            break;
+        case IDM_LANG_EN:
+            g_app.ui_lang = 1;
+            save_ini();
+            apply_ui_language();
             break;
         case IDM_DB_RESTORE_REV:
             do_db_restore_revision();

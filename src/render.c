@@ -2,6 +2,8 @@
 #include "render.h"
 #include "math_render.h"
 #include "susie_img.h"
+
+#define RTR(rc, ja, en) (((rc) && (rc)->ui_lang) ? (en) : (ja))
 #include <wincodec.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -929,9 +931,9 @@ int cs_render_title_list(
         RECT c2 = { c1.right + 10, hr.top, area->right - date_w - link_w - 16, hr.bottom };
         RECT c3 = { area->right - date_w - link_w - 10, hr.top, area->right - date_w - 10, hr.bottom };
         RECT c4 = { area->right - date_w - 6, hr.top, area->right - 10, hr.bottom };
-        const wchar_t *date_hdr = (sort_mode == CS_SORT_ACCESSED) ? L"\u6700\u7D42\u95B2\u89A7"
-                                : (sort_mode == CS_SORT_CREATED)  ? L"\u4F5C\u6210\u65E5\u6642"
-                                                                  : L"\u66F4\u65B0\u65E5\u6642";
+        const wchar_t *date_hdr = (sort_mode == CS_SORT_ACCESSED) ? RTR(rc, L"\u6700\u7D42\u95B2\u89A7", L"Accessed")
+                                : (sort_mode == CS_SORT_CREATED)  ? RTR(rc, L"\u4F5C\u6210\u65E5\u6642", L"Created")
+                                                                  : RTR(rc, L"\u66F4\u65B0\u65E5\u6642", L"Updated");
         FillRect(hdc, &hr, hdr_br);
         old_p = SelectObject(hdc, sep_pen);
         MoveToEx(hdc, area->left, hr.bottom - 1, NULL);
@@ -940,10 +942,10 @@ int cs_render_title_list(
 
         SelectObject(hdc, rc->f_small);
         SetTextColor(hdc, th->text_dim);
-        DrawTextW(hdc, L"\u30BF\u30A4\u30C8\u30EB", -1, &c1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, RTR(rc, L"\u30BF\u30A4\u30C8\u30EB", L"Title"), -1, &c1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         if (c2.right > c2.left + 40)
-            DrawTextW(hdc, L"\u629C\u7C8B", -1, &c2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        DrawTextW(hdc, L"\u30EA\u30F3\u30AF", -1, &c3, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            DrawTextW(hdc, RTR(rc, L"\u629C\u7C8B", L"Snippet"), -1, &c2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, RTR(rc, L"\u30EA\u30F3\u30AF", L"Links"), -1, &c3, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         DrawTextW(hdc, date_hdr, -1, &c4, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     }
 
@@ -951,7 +953,9 @@ int cs_render_title_list(
         RECT er = { area->left, area->top + hdr_h, area->right, area->bottom };
         SelectObject(hdc, rc->f_body);
         SetTextColor(hdc, th->text_dim);
-        DrawTextW(hdc, L"\u30DA\u30FC\u30B8\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u4E0A\u90E8\u306E\u300C+ \u65B0\u898F\u300D\u307E\u305F\u306F Ctrl+N \u3067\u4F5C\u6210\u3067\u304D\u307E\u3059\u3002",
+        DrawTextW(hdc, RTR(rc,
+                  L"\u30DA\u30FC\u30B8\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u4E0A\u90E8\u306E\u300C+ \u65B0\u898F\u300D\u307E\u305F\u306F Ctrl+N \u3067\u4F5C\u6210\u3067\u304D\u307E\u3059\u3002",
+                  L"No pages yet. Click '+' or press Ctrl+N to create a new note."),
                   -1, &er, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         DeleteObject(hdr_br);
         DeleteObject(row_br);
@@ -1526,7 +1530,8 @@ int cs_render_preview(
                         time_t tt = (time_t)uts;
                         struct tm *tmv = localtime(&tt);
                         if (tmv) {
-                            _snwprintf(dbuf, 31, L"\u66F4\u65B0: %04d-%02d-%02d %02d:%02d",
+                            _snwprintf(dbuf, 31, L"%ls %04d-%02d-%02d %02d:%02d",
+                                       RTR(rc, L"\u66F4\u65B0:", L"Updated:"),
                                        tmv->tm_year + 1900, tmv->tm_mon + 1, tmv->tm_mday,
                                        tmv->tm_hour, tmv->tm_min);
                             dbuf[31] = L'\0';
@@ -2063,9 +2068,9 @@ void cs_render_page_attachments(
     SelectObject(hdc, rc->f_small);
     SetTextColor(hdc, th->text_dim);
     {
-        RECT lr = { x, y, x + 46, y + chip_h };
-        DrawTextW(hdc, L"\u6DFB\u4ED8:", -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        x += 42;
+        RECT lr = { x, y, x + 52, y + chip_h };
+        DrawTextW(hdc, RTR(rc, L"\u6DFB\u4ED8:", L"Files:"), -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        x += 46;
     }
 
     cnt = cs_store_list_attachments(st, doc_name, names, paths, 24);
@@ -2308,9 +2313,17 @@ int cs_render_month_calendar(
     HBRUSH bg_br, hdr_br, cell_br, out_br, today_br, chip_br, chip_hov_br, plus_br;
     HPEN grid_pen, today_pen, chip_pen, chip_hov_pen;
     HGDIOBJ ob, op, of;
-    static const wchar_t *dow_lbl[7] = {
+    static const wchar_t *dow_lbl_ja[7] = {
         L"\u65E5", L"\u6708", L"\u706B", L"\u6C34", L"\u6728", L"\u91D1", L"\u571F"
     };
+    static const wchar_t *dow_lbl_en[7] = {
+        L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat"
+    };
+    static const wchar_t *mon_en[12] = {
+        L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun",
+        L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec"
+    };
+    const wchar_t **dow_lbl = rc->ui_lang ? dow_lbl_en : dow_lbl_ja;
     COLORREF sun_col = th->is_dark ? RGB(240, 128, 128) : RGB(205, 62, 62);
     COLORREF sat_col = th->is_dark ? RGB(120, 178, 245) : RGB(45, 110, 200);
     COLORREF ev_sched_col = th->is_dark ? RGB(96, 165, 250) : RGB(37, 99, 235);
@@ -2380,11 +2393,11 @@ int cs_render_month_calendar(
 
         of = SelectObject(hdc, rc->f_small);
         SetTextColor(hdc, th->text);
-        DrawTextW(hdc, L"\u25C0 \u524D\u6708", -1, &b_prev, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        DrawTextW(hdc, L"\u4ECA\u65E5", -1, &b_today, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        DrawTextW(hdc, L"\u7FCC\u6708 \u25B6", -1, &b_next, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, RTR(rc, L"\u25C0 \u524D\u6708", L"\u25C0 Prev"), -1, &b_prev, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, RTR(rc, L"\u4ECA\u65E5", L"Today"), -1, &b_today, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, RTR(rc, L"\u7FCC\u6708 \u25B6", L"Next \u25B6"), -1, &b_next, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         if (aw >= 520)
-            DrawTextW(hdc, L"\u65E5\u4ED8\u518D\u5272\u5F53", -1, &b_date, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            DrawTextW(hdc, RTR(rc, L"\u65E5\u4ED8\u518D\u5272\u5F53", L"Auto-Date"), -1, &b_date, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
         /* Schedule-only / All toggle button on right */
         {
@@ -2394,7 +2407,8 @@ int cs_render_month_calendar(
             SelectObject(hdc, mp);
             RoundRect(hdc, b_mode.left, b_mode.top, b_mode.right, b_mode.bottom, 6, 6);
             SetTextColor(hdc, schedule_only ? RGB(255, 255, 255) : th->text);
-            DrawTextW(hdc, schedule_only ? L"\u4E88\u5B9A\u306E\u307F\u8868\u793A" : L"\u3059\u3079\u3066\u8868\u793A",
+            DrawTextW(hdc, schedule_only ? RTR(rc, L"\u4E88\u5B9A\u306E\u307F\u8868\u793A", L"Schedule Only")
+                                         : RTR(rc, L"\u3059\u3079\u3066\u8868\u793A", L"Show All"),
                       -1, &b_mode, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(hdc, cell_br);
             SelectObject(hdc, chip_pen);
@@ -2409,7 +2423,10 @@ int cs_render_month_calendar(
         if (aw >= 520)
             hit_add(hits, &b_date, 10, 3, L"");
 
-        _snwprintf(mtitle, 63, L"%d\u5E74 %d\u6708", year, month);
+        if (rc->ui_lang)
+            _snwprintf(mtitle, 63, L"%ls %d", mon_en[(month >= 1 && month <= 12) ? (month - 1) : 0], year);
+        else
+            _snwprintf(mtitle, 63, L"%d\u5E74 %d\u6708", year, month);
         mtitle[63] = L'\0';
         SelectObject(hdc, rc->f_h1);
         SetTextColor(hdc, th->text);
@@ -2555,7 +2572,10 @@ int cs_render_month_calendar(
                 if (remaining > 1 && avail_h < chip_h * 2 + chip_gap) {
                     RECT mr = { x0 + 5, chip_y, x1 - 5, chip_y + 18 };
                     wchar_t mbuf[32];
-                    _snwprintf(mbuf, 31, L"+%d\u4EF6...", remaining);
+                    if (rc->ui_lang)
+                        _snwprintf(mbuf, 31, L"+%d more...", remaining);
+                    else
+                        _snwprintf(mbuf, 31, L"+%d\u4EF6...", remaining);
                     mbuf[31] = L'\0';
                     of = SelectObject(hdc, rc->f_small);
                     SetTextColor(hdc, th->link);

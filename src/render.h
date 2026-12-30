@@ -59,6 +59,7 @@ typedef struct CsRenderCtx {
     int     theme_id;
     int     dark_mode;
     int     bevel_style;
+    int     ui_lang;        /* 0=Japanese, 1=English */
     CsTheme th;
     HFONT   f_title;
     HFONT   f_h1;
