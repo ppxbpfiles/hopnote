@@ -161,6 +161,7 @@ enum {
     IDM_EXPORT_TEXTPACK = 2098,
     IDM_IMPORT_TEXTPACK = 2099,
     IDM_CTX_TEXTPACK    = 2100,
+    IDM_EMPTY_TRASH     = 2101,
     IDM_CONV_TO_MD  = 2050,
     IDM_CONV_TO_CS  = 2051,
     IDM_OPEN_EXT_ED = 2017,
@@ -1627,6 +1628,43 @@ static void do_db_backup(void)
         } else {
             MessageBoxW(g_app.hwnd, L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONWARNING);
         }
+    }
+}
+
+static void do_empty_trash(void)
+{
+    int p_pages = 0, p_revs = 0;
+    int64_t before_b = 0, after_b = 0;
+    int ans;
+
+    if (g_app.store.is_vault || !g_app.db.handle) {
+        MessageBoxW(g_app.hwnd, L"\u30B4\u30DF\u7BB1\u306F\u7A7A\u3067\u3059\u3002", APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    ans = MessageBoxW(g_app.hwnd,
+                      L"\u30B4\u30DF\u7BB1\u306E\u524A\u9664\u6E08\u307F\u30E1\u30E2\u3092\u3059\u3079\u3066\u5B8C\u5168\u306B\u6D88\u53BB\u3057\u3001DB \u3092\u6700\u9069\u5316\u3057\u307E\u3059\u304B\uFF1F\n"
+                      L"(\u901A\u5E38\u30DA\u30FC\u30B8\u306E\u7DE8\u96C6\u5C65\u6B74\u306F\u6B8B\u308A\u307E\u3059\u3002\u3053\u306E\u64CD\u4F5C\u306F\u53D6\u308A\u6D88\u305B\u307E\u305B\u3093)",
+                      L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B", MB_YESNO | MB_ICONWARNING);
+    if (ans != IDYES) return;
+
+    flush_current_page();
+    db_cache_sync_store(&g_app.db, &g_app.store);
+    db_cache_get_stats(&g_app.db, NULL, NULL, NULL, &before_b);
+    if (db_cache_compact(&g_app.db, 1, 0, &p_pages, &p_revs)) {
+        wchar_t done[256];
+        db_cache_get_stats(&g_app.db, NULL, NULL, NULL, &after_b);
+        refresh_tree();
+        _snwprintf(done, 255,
+                   L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3057\u307E\u3057\u305F\u3002\n"
+                   L"\u30FB\u5B8C\u5168\u6D88\u53BB: \u30DA\u30FC\u30B8 %d \u4EF6 / \u524A\u9664\u5C65\u6B74 %d \u4EF6\n"
+                   L"\u30FBDB \u30B5\u30A4\u30BA: %lld KB \u2192 %lld KB",
+                   p_pages, p_revs,
+                   (long long)((before_b + 1023) / 1024),
+                   (long long)((after_b + 1023) / 1024));
+        done[255] = L'\0';
+        MessageBoxW(g_app.hwnd, done, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+    } else {
+        MessageBoxW(g_app.hwnd, L"\u30B4\u30DF\u7BB1\u306E\u6D88\u53BB\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONWARNING);
     }
 }
 
@@ -6472,6 +6510,7 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_EXT, L"\u5916\u90E8 DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u304B\u3089\u9078\u3093\u3067\u5FA9\u5143(&I)...");
     AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_ALL, L"DB \u304B\u3089\u5168\u30DA\u30FC\u30B8\u3092\u30D5\u30A9\u30EB\u30C0\u3078\u4E00\u62EC\u5FA9\u5143(&E)...");
     AppendMenuW(hProj, MF_STRING, IDM_DB_BACKUP,      L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u30D5\u30A1\u30A4\u30EB\u3092\u4FDD\u5B58(&B)...");
+    AppendMenuW(hProj, MF_STRING, IDM_EMPTY_TRASH,    L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...");
     AppendMenuW(hProj, MF_STRING, IDM_DB_COMPACT,     L"DB \u3092\u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316 (\u30B4\u30DF\u7BB1\u5B8C\u5168\u6D88\u53BB)(&C)...");
     AppendMenuW(hProj, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hProj, MF_STRING, IDM_OPEN_FOLDER, L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)");
@@ -6756,10 +6795,31 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                             HMENU hm = CreatePopupMenu();
                             int cmd;
                             AppendMenuW(hm, MF_STRING, IDM_CTX_RESTORE, L"\u3053\u306E\u30E1\u30E2\u3092\u5FA9\u5143");
+                            AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+                            AppendMenuW(hm, MF_STRING, IDM_EMPTY_TRASH, L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...");
                             cmd = (int)TrackPopupMenu(hm, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
                             DestroyMenu(hm);
                             if (cmd == IDM_CTX_RESTORE)
                                 restore_trash_revision((int64_t)(-(INT_PTR)it.lParam - 1000));
+                            else if (cmd == IDM_EMPTY_TRASH)
+                                do_empty_trash();
+                        } else if (it.lParam == (LPARAM)-1) {
+                            wchar_t tlbl[128] = L"";
+                            TVITEMW tit;
+                            memset(&tit, 0, sizeof(tit));
+                            tit.mask = TVIF_TEXT;
+                            tit.hItem = ht.hItem;
+                            tit.pszText = tlbl;
+                            tit.cchTextMax = 128;
+                            if (TreeView_GetItem(g_app.h_tree, &tit) && wcsncmp(tlbl, L"\u30B4\u30DF\u7BB1", 3) == 0) {
+                                HMENU hm = CreatePopupMenu();
+                                int cmd;
+                                AppendMenuW(hm, MF_STRING, IDM_EMPTY_TRASH, L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...");
+                                cmd = (int)TrackPopupMenu(hm, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+                                DestroyMenu(hm);
+                                if (cmd == IDM_EMPTY_TRASH)
+                                    do_empty_trash();
+                            }
                         } else if (pidx >= 0 && pidx < g_app.store.count) {
                             HMENU hm = CreatePopupMenu();
                             int cmd;
@@ -7111,6 +7171,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             break;
         case IDM_DB_BACKUP:
             do_db_backup();
+            break;
+        case IDM_EMPTY_TRASH:
+            do_empty_trash();
             break;
         case IDM_DB_COMPACT:
             do_db_compact();
