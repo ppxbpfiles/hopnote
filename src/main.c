@@ -2698,6 +2698,15 @@ static void show_cheatsheet_window(void)
     SetFocus(g_app.h_help_edit);
 }
 
+static void make_new_page_initial_body(wchar_t *out, size_t cap)
+{
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    _snwprintf(out, cap - 1, L"%04d-%02d-%02d %02d:%02d\r\n\r\n",
+               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+    out[cap - 1] = L'\0';
+}
+
 static void create_new_page_external_prompt(void)
 {
     wchar_t title[CS_MAX_TITLE];
@@ -2719,7 +2728,11 @@ static void create_new_page_external_prompt(void)
         return;
 
     flush_current_page();
-    idx = cs_store_create_or_open(&g_app.store, title, L"");
+    {
+        wchar_t init_body[64];
+        make_new_page_initial_body(init_body, 64);
+        idx = cs_store_create_or_open(&g_app.store, title, init_body);
+    }
     if (idx >= 0) {
         db_cache_record_save(&g_app.db, &g_app.store.pages[idx], NULL);
         refresh_query();
@@ -4736,12 +4749,22 @@ static void open_page_by_title(const wchar_t *title, int push_hist)
     flush_current_page();
     {
         int prev_cnt = g_app.store.count;
-        idx = cs_store_create_or_open(&g_app.store, title, L"");
-        if (g_app.store.count != prev_cnt)
+        int is_new = 0;
+        wchar_t init_body[64];
+        make_new_page_initial_body(init_body, 64);
+        idx = cs_store_create_or_open(&g_app.store, title, init_body);
+        if (g_app.store.count != prev_cnt) {
+            is_new = 1;
             refresh_tree();
+        }
+        if (idx >= 0) {
+            open_page_by_index(idx, push_hist);
+            if (is_new && g_app.h_editor && g_app.view_mode != VIEW_READ) {
+                int elen = GetWindowTextLengthW(g_app.h_editor);
+                SendMessageW(g_app.h_editor, EM_SETSEL, (WPARAM)elen, (LPARAM)elen);
+            }
+        }
     }
-    if (idx >= 0)
-        open_page_by_index(idx, push_hist);
 }
 
 static void create_new_page_prompt(void)
@@ -7506,7 +7529,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
                            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
                 cli_title[CS_MAX_TITLE - 1] = L'\0';
             }
-            idx = cs_store_create_or_open(&g_app.store, cli_title, L"");
+            {
+                wchar_t init_body[64];
+                make_new_page_initial_body(init_body, 64);
+                idx = cs_store_create_or_open(&g_app.store, cli_title, init_body);
+            }
             if (idx >= 0) {
                 if (db_cache_open(&g_app.db, g_app.store.notes_dir)) {
                     db_cache_record_save(&g_app.db, &g_app.store.pages[idx], NULL);
