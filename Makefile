@@ -11,7 +11,7 @@ SQLITE_CFLAGS := -O2 -w -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 -DSQLITE_OMIT
 LDFLAGS := -mwindows -static-libgcc
 LIBS := -lgdi32 -luser32 -lcomdlg32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwindowscodecs -lmsimg32 -lbcrypt
 
-SRCS := src/main.c src/store.c src/render.c src/db_cache.c src/susie_img.c src/ext_search.c src/vault.c src/textpack.c
+SRCS := src/main.c src/store.c src/render.c src/math_render.c src/db_cache.c src/susie_img.c src/ext_search.c src/vault.c src/textpack.c
 SQLITE_OBJ := build/sqlite3.o
 TARGET := build/hopnote.exe
 
@@ -34,7 +34,7 @@ $(RES_OBJ): src/hopnote.rc src/hopnote.ico $(VER_HDR) | build
 $(SQLITE_OBJ): $(SQLITE_DIR)/sqlite3.c $(SQLITE_DIR)/sqlite3.h | build
 	$(CC64) $(SQLITE_CFLAGS) -c $< -o $@
 
-$(TARGET): $(SRCS) $(VER_HDR) $(RES_OBJ) $(SQLITE_OBJ) src/store.h src/render.h src/db_cache.h src/susie_img.h src/ext_search.h src/vault.h src/textpack.h | build
+$(TARGET): $(SRCS) $(VER_HDR) $(RES_OBJ) $(SQLITE_OBJ) src/store.h src/render.h src/math_render.h src/db_cache.h src/susie_img.h src/ext_search.h src/vault.h src/textpack.h | build
 	$(CC64) $(CFLAGS) $(LDFLAGS) -o $@ $(SRCS) $(RES_OBJ) $(SQLITE_OBJ) $(LIBS)
 	x86_64-w64-mingw32-strip --strip-unneeded $@
 

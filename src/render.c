@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include "render.h"
+#include "math_render.h"
 #include "susie_img.h"
 #include <wincodec.h>
 #include <stdio.h>
@@ -428,6 +429,7 @@ void cs_render_free(CsRenderCtx *rc)
     if (rc->f_code)   DeleteObject(rc->f_code);
     memset(rc, 0, sizeof(*rc));
     cs_render_clear_img_cache();
+    math_render_cleanup();
 }
 
 /* -------------------------------------------------------------------------
@@ -1066,6 +1068,7 @@ static void draw_inline_runs(
     const CsTheme *th = &rc->th;
     int x = x0;
     int line_h = 21;
+    int extra_down = 0;
     const wchar_t *p = s;
 
     while (p < eol) {
@@ -1089,6 +1092,56 @@ static void draw_inline_runs(
                 }
                 x += sz.cx + 6;
                 p = ce + 1;
+                continue;
+            }
+        }
+        /* Cosense inline math [$ ... ] */
+        if (*p == L'[' && p + 2 < eol && p[1] == L'$' && p[2] == L' ') {
+            const wchar_t *ms = p + 3;
+            const wchar_t *me = ms;
+            int depth = 0;
+            while (me < eol) {
+                if (*me == L'[') depth++;
+                else if (*me == L']') {
+                    if (depth == 0) break;
+                    depth--;
+                }
+                me++;
+            }
+            if (me < eol && me > ms) {
+                MathBox mb = math_measure(hdc, ms, (int)(me - ms), 16, 0);
+                int base_y;
+                if (x > x0 && x + mb.width + 4 > max_x) { *py += line_h + extra_down; extra_down = 0; x = x0; }
+                if (mb.ascent > 15) *py += (mb.ascent - 15);
+                base_y = *py + 15;
+                if (base_y + mb.descent >= area->top && base_y - mb.ascent <= area->bottom)
+                    math_draw(hdc, ms, (int)(me - ms), x + 2, base_y, 16, 0, th->text);
+                if (mb.descent > 6 && mb.descent - 6 > extra_down) extra_down = mb.descent - 6;
+                x += mb.width + 4;
+                p = me + 1;
+                continue;
+            }
+        }
+        /* Markdown inline math $...$ (not $$ and not followed by whitespace) */
+        if (*p == L'$' && p + 1 < eol && p[1] != L'$' && !iswspace(p[1])) {
+            const wchar_t *ms = p + 1;
+            const wchar_t *me = ms;
+            while (me < eol) {
+                if (*me == L'$' && me > ms && me[-1] != L'\\' && !iswspace(me[-1]))
+                    break;
+                me++;
+            }
+            if (me < eol && me > ms) {
+                MathBox mb = math_measure(hdc, ms, (int)(me - ms), 16, 0);
+                int base_y;
+                if (x > x0 && x + mb.width + 4 > max_x) { *py += line_h + extra_down; extra_down = 0; x = x0; }
+                if (mb.ascent > 15) *py += (mb.ascent - 15);
+                base_y = *py + 15;
+                if (base_y + mb.descent >= area->top && base_y - mb.ascent <= area->bottom)
+                    math_draw(hdc, ms, (int)(me - ms), x + 2, base_y, 16, 0, th->text);
+                if (mb.descent > 6 && mb.descent - 6 > extra_down) extra_down = mb.descent - 6;
+                x += mb.width + 4;
+                p = me + 1;
                 continue;
             }
         }
@@ -1369,7 +1422,7 @@ static void draw_inline_runs(
             const wchar_t *chunk = p;
             SIZE sz = { 0, 0 };
             p++;
-            while (p < eol && *p != L'[' && *p != L'`' && *p != L'!' &&
+            while (p < eol && *p != L'[' && *p != L'`' && *p != L'!' && *p != L'$' &&
                    !(*p == L'*' && p + 1 < eol && p[1] == L'*') &&
                    !(*p == L'~' && p + 1 < eol && p[1] == L'~') &&
                    !(*p == L'#' && (p[-1] == L' ' || p[-1] == L'\t'))) {
@@ -1381,7 +1434,7 @@ static void draw_inline_runs(
             SelectObject(hdc, rc->f_body);
             SetTextColor(hdc, th->text);
             GetTextExtentPoint32W(hdc, chunk, (int)(p - chunk), &sz);
-            if (x > x0 && x + sz.cx > max_x) { *py += line_h; x = x0; }
+            if (x > x0 && x + sz.cx > max_x) { *py += line_h + extra_down; extra_down = 0; x = x0; }
             if (*py + line_h >= area->top && *py <= area->bottom) {
                 TextOutW(hdc, x, *py, chunk, (int)(p - chunk));
             }
@@ -1389,7 +1442,7 @@ static void draw_inline_runs(
         }
     }
 
-    *py += line_h + 2;
+    *py += line_h + extra_down + 2;
 }
 
 int cs_render_preview(
@@ -1409,6 +1462,9 @@ int cs_render_preview(
     int line_no = 0;
     int in_code = 0;
     int in_fence = 0;
+    int in_math = 0;
+    wchar_t math_buf[2048];
+    int math_buf_len = 0;
     int code_indent = 0;
     HBRUSH bg_br = CreateSolidBrush(th->card_bg);
 
@@ -1506,7 +1562,76 @@ int cs_render_preview(
                 indent++;
                 t++;
             }
-            if ((size_t)(eol - t) >= 3 && t[0] == L'`' && t[1] == L'`' && t[2] == L'`') {
+            if (!in_fence && !in_code && (size_t)(eol - t) >= 2 && t[0] == L'$' && t[1] == L'$') {
+                /* Single-line display math $$ ... $$ or multi-line $$ block toggle */
+                const wchar_t *after = t + 2;
+                const wchar_t *te = eol;
+                while (te > after && iswspace(te[-1])) te--;
+                if (!in_math && te >= after + 2 && te[-1] == L'$' && te[-2] == L'$') {
+                    const wchar_t *ms = after;
+                    const wchar_t *me = te - 2;
+                    while (ms < me && iswspace(*ms)) ms++;
+                    while (me > ms && iswspace(me[-1])) me--;
+                    if (me > ms) {
+                        MathBox mb = math_measure(hdc, ms, (int)(me - ms), 20, 1);
+                        int box_h = mb.ascent + mb.descent + 16;
+                        RECT mr = { area->left + pad, y + 3, max_x, y + 3 + box_h };
+                        if (mr.bottom >= area->top && mr.top <= area->bottom) {
+                            COLORREF mbg = blend_rgb(th->card_bg, th->code_bg, 65, 100);
+                            HBRUSH mbr = CreateSolidBrush(mbg);
+                            HPEN mpn = CreatePen(PS_SOLID, 1, th->border);
+                            HGDIOBJ ob = SelectObject(hdc, mbr);
+                            HGDIOBJ op = SelectObject(hdc, mpn);
+                            int mx = mr.left + ((mr.right - mr.left) - mb.width) / 2;
+                            if (mx < mr.left + 10) mx = mr.left + 10;
+                            RoundRect(hdc, mr.left, mr.top, mr.right, mr.bottom, 6, 6);
+                            SelectObject(hdc, ob);
+                            SelectObject(hdc, op);
+                            DeleteObject(mbr);
+                            DeleteObject(mpn);
+                            math_draw(hdc, ms, (int)(me - ms), mx, mr.top + 8 + mb.ascent, 20, 1, th->text);
+                        }
+                        y += box_h + 8;
+                    }
+                } else if (!in_math) {
+                    in_math = 1;
+                    math_buf_len = 0;
+                    math_buf[0] = L'\0';
+                } else {
+                    in_math = 0;
+                    if (math_buf_len > 0) {
+                        MathBox mb = math_measure(hdc, math_buf, math_buf_len, 20, 1);
+                        int box_h = mb.ascent + mb.descent + 16;
+                        RECT mr = { area->left + pad, y + 3, max_x, y + 3 + box_h };
+                        if (mr.bottom >= area->top && mr.top <= area->bottom) {
+                            COLORREF mbg = blend_rgb(th->card_bg, th->code_bg, 65, 100);
+                            HBRUSH mbr = CreateSolidBrush(mbg);
+                            HPEN mpn = CreatePen(PS_SOLID, 1, th->border);
+                            HGDIOBJ ob = SelectObject(hdc, mbr);
+                            HGDIOBJ op = SelectObject(hdc, mpn);
+                            int mx = mr.left + ((mr.right - mr.left) - mb.width) / 2;
+                            if (mx < mr.left + 10) mx = mr.left + 10;
+                            RoundRect(hdc, mr.left, mr.top, mr.right, mr.bottom, 6, 6);
+                            SelectObject(hdc, ob);
+                            SelectObject(hdc, op);
+                            DeleteObject(mbr);
+                            DeleteObject(mpn);
+                            math_draw(hdc, math_buf, math_buf_len, mx, mr.top + 8 + mb.ascent, 20, 1, th->text);
+                        }
+                        y += box_h + 8;
+                    }
+                    math_buf_len = 0;
+                }
+            } else if (in_math) {
+                int add = (int)(eol - t);
+                if (math_buf_len > 0 && math_buf_len < 2046) math_buf[math_buf_len++] = L' ';
+                if (add > 2047 - math_buf_len) add = 2047 - math_buf_len;
+                if (add > 0) {
+                    memcpy(math_buf + math_buf_len, t, (size_t)add * sizeof(wchar_t));
+                    math_buf_len += add;
+                    math_buf[math_buf_len] = L'\0';
+                }
+            } else if ((size_t)(eol - t) >= 3 && t[0] == L'`' && t[1] == L'`' && t[2] == L'`') {
                 in_fence = !in_fence;
                 y += 6;
             } else if (in_fence) {
