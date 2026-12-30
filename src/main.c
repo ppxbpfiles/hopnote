@@ -3610,15 +3610,16 @@ static void tray_show_menu(HWND hwnd)
     POINT pt;
     int cmd;
     GetCursorPos(&pt);
-    AppendMenuW(hm, MF_STRING, IDM_TRAY_SHOW,  L"HopNote \u3092\u8868\u793A");
-    AppendMenuW(hm, MF_STRING, IDM_VIEW_PAD,   L"\u7D19\u675F\u4ED8\u7B8B\u3092\u8868\u793A (Ctrl+Alt+S)");
-    AppendMenuW(hm, MF_STRING, IDM_TRAY_SNIP,  L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u767A\u884C (Ctrl+Alt+I)");
+    AppendMenuW(hm, MF_STRING, IDM_TRAY_SHOW,  TR(L"HopNote \u3092\u8868\u793A", L"Show HopNote"));
+    AppendMenuW(hm, MF_STRING, IDM_VIEW_PAD,   TR(L"\u7D19\u675F\u4ED8\u7B8B\u3092\u8868\u793A (Ctrl+Alt+S)", L"Show Sticky Pad (Ctrl+Alt+S)"));
+    AppendMenuW(hm, MF_STRING, IDM_TRAY_SNIP,  TR(L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u767A\u884C (Ctrl+Alt+I)", L"Insert Snippet (Ctrl+Alt+I)"));
     AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hm, MF_STRING, IDM_CLIP_SCRAP, L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2 (Ctrl+Alt+V)");
+    AppendMenuW(hm, MF_STRING, IDM_CLIP_SCRAP, TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2 (Ctrl+Alt+V)", L"New Note from Clipboard (Ctrl+Alt+V)"));
     AppendMenuW(hm, MF_STRING | (g_app.clip_watch ? MF_CHECKED : 0), IDM_CLIP_WATCH,
-                L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u81EA\u52D5\u76E3\u8996 (Ctrl+C \u3067\u81EA\u52D5\u53D6\u8FBC)");
+                TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u81EA\u52D5\u76E3\u8996 (Ctrl+C \u3067\u81EA\u52D5\u53D6\u8FBC)",
+                   L"Auto-Watch Clipboard (Capture on Ctrl+C)"));
     AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hm, MF_STRING, IDM_TRAY_EXIT,  L"\u7D42\u4E86");
+    AppendMenuW(hm, MF_STRING, IDM_TRAY_EXIT,  TR(L"\u7D42\u4E86", L"Exit"));
     SetForegroundWindow(hwnd);
     cmd = (int)TrackPopupMenu(hm, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
     DestroyMenu(hm);
@@ -5687,10 +5688,10 @@ static void show_calendar_add_menu(int ymd, int sx, int sy)
     wchar_t l1[96], l2[96], l3[96], l4[96];
     int cmd;
     if (!hm) return;
-    _snwprintf(l1, 95, L"\u25CF \u4E88\u5B9A\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]@)...", y, m, d); l1[95] = L'\0';
-    _snwprintf(l2, 95, L"! \u7DE0\u5207\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]!)...", y, m, d); l2[95] = L'\0';
-    _snwprintf(l3, 95, L"\u2610 TODO\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]+)...", y, m, d); l3[95] = L'\0';
-    _snwprintf(l4, 95, L"+ %04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u3092\u4F5C\u6210...", y, m, d); l4[95] = L'\0';
+    _snwprintf(l1, 95, TR(L"\u25CF \u4E88\u5B9A\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]@)...", L"\u25CF Add Schedule ([%04d-%02d-%02d]@)..."), y, m, d); l1[95] = L'\0';
+    _snwprintf(l2, 95, TR(L"! \u7DE0\u5207\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]!)...", L"! Add Deadline ([%04d-%02d-%02d]!)..."), y, m, d); l2[95] = L'\0';
+    _snwprintf(l3, 95, TR(L"\u2610 TODO\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]+)...", L"\u2610 Add TODO ([%04d-%02d-%02d]+)..."), y, m, d); l3[95] = L'\0';
+    _snwprintf(l4, 95, TR(L"+ %04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u3092\u4F5C\u6210...", L"+ New Note for %04d-%02d-%02d..."), y, m, d); l4[95] = L'\0';
     AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_SCHED, l1);
     AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_DEAD,  l2);
     AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_TODO,  l3);
@@ -5748,10 +5749,10 @@ static void show_calendar_day_menu(int ymd, int sx, int sy)
         AppendMenuW(hm, MF_STRING, (UINT_PTR)(IDM_CAL_DAY_BASE + i), item_lbl);
     }
     if (cnt > 0) AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
-    _snwprintf(sch_lbl,  95, L"\u25CF \u4E88\u5B9A\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]@)...", y, m, d); sch_lbl[95] = L'\0';
-    _snwprintf(dead_lbl, 95, L"! \u7DE0\u5207\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]!)...", y, m, d); dead_lbl[95] = L'\0';
-    _snwprintf(todo_lbl, 95, L"\u2610 TODO\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]+)...", y, m, d); todo_lbl[95] = L'\0';
-    _snwprintf(new_lbl,  95, L"+ %04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u3092\u4F5C\u6210...", y, m, d); new_lbl[95] = L'\0';
+    _snwprintf(sch_lbl,  95, TR(L"\u25CF \u4E88\u5B9A\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]@)...", L"\u25CF Add Schedule ([%04d-%02d-%02d]@)..."), y, m, d); sch_lbl[95] = L'\0';
+    _snwprintf(dead_lbl, 95, TR(L"! \u7DE0\u5207\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]!)...", L"! Add Deadline ([%04d-%02d-%02d]!)..."), y, m, d); dead_lbl[95] = L'\0';
+    _snwprintf(todo_lbl, 95, TR(L"\u2610 TODO\u3092\u8FFD\u52A0 ([%04d-%02d-%02d]+)...", L"\u2610 Add TODO ([%04d-%02d-%02d]+)..."), y, m, d); todo_lbl[95] = L'\0';
+    _snwprintf(new_lbl,  95, TR(L"+ %04d-%02d-%02d \u306E\u65B0\u898F\u30E1\u30E2\u3092\u4F5C\u6210...", L"+ New Note for %04d-%02d-%02d..."), y, m, d); new_lbl[95] = L'\0';
     AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_SCHED, sch_lbl);
     AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_DEAD,  dead_lbl);
     AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_TODO,  todo_lbl);
