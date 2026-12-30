@@ -165,6 +165,30 @@ int cs_render_hops(
     int hover_hit,
     CsHitList *hits);
 
+/* Draw vertical 1-hop & 2-hop link list for right sidebar; returns total content height */
+int cs_render_hops_vertical(
+    HDC hdc,
+    const CsRenderCtx *rc,
+    const CsStore *st,
+    const CsHopResult *hops,
+    const RECT *area,
+    int scroll_y,
+    int hover_hit,
+    CsHitList *hits);
+
+/* Draw compact mini monthly calendar for right sidebar */
+void cs_render_mini_calendar(
+    HDC hdc,
+    const CsRenderCtx *rc,
+    const CsStore *st,
+    const int *indices,
+    int count,
+    const RECT *area,
+    int year,
+    int month,
+    int sort_mode,
+    CsHitList *hits);
+
 /* Count local images referenced in page text */
 int cs_count_page_images(const CsStore *st, const wchar_t *text);
 
