@@ -4170,3 +4170,272 @@ int cs_store_reassign_dates_from_body(CsStore *st, int *updated_count)
     if (updated_count) *updated_count = cnt;
     return 1;
 }
+
+/* -------------------------------------------------------------------------
+ * Image asset removal from page & Store, and unused image cleanup
+ * ------------------------------------------------------------------------- */
+static void normalize_path_slashes(const wchar_t *src, wchar_t *dst, size_t cap)
+{
+    size_t i = 0;
+    if (!dst || cap == 0) return;
+    while (src && src[i] && i + 1 < cap) {
+        dst[i] = (src[i] == L'/') ? L'\\' : src[i];
+        i++;
+    }
+    dst[i] = L'\0';
+}
+
+int cs_store_is_path_in_store(const CsStore *st, const wchar_t *full_path)
+{
+    wchar_t base[MAX_PATH * 2], p[MAX_PATH * 2];
+    size_t blen;
+    if (!st || !st->notes_dir[0] || !full_path || !full_path[0]) return 0;
+    normalize_path_slashes(st->notes_dir, base, MAX_PATH * 2);
+    normalize_path_slashes(full_path, p, MAX_PATH * 2);
+    blen = wcslen(base);
+    while (blen > 0 && base[blen - 1] == L'\\') base[--blen] = L'\0';
+    if (blen == 0) return 0;
+    if (_wcsnicmp(p, base, blen) != 0) return 0;
+    return (p[blen] == L'\\');
+}
+
+static int token_matches_image_path(const CsStore *st, const wchar_t *tok, size_t tok_len,
+                                    const wchar_t *norm_full, const wchar_t *base_name)
+{
+    wchar_t tmp[MAX_PATH * 2], resolved[MAX_PATH * 2];
+    size_t clen;
+    if (!tok || tok_len == 0) return 0;
+    clen = (tok_len < MAX_PATH * 2 - 1) ? tok_len : (MAX_PATH * 2 - 1);
+    memcpy(tmp, tok, clen * sizeof(wchar_t));
+    tmp[clen] = L'\0';
+    while (clen > 0 && iswspace(tmp[clen - 1])) tmp[--clen] = L'\0';
+    if (clen == 0) return 0;
+    if (_wcsnicmp(tmp, L"http://", 7) == 0 || _wcsnicmp(tmp, L"https://", 8) == 0) return 0;
+
+    if ((tmp[0] && tmp[1] == L':') || tmp[0] == L'\\') {
+        normalize_path_slashes(tmp, resolved, MAX_PATH * 2);
+    } else {
+        const wchar_t *rel = tmp;
+        if (wcsncmp(rel, L"./", 2) == 0 || wcsncmp(rel, L".\\", 2) == 0) rel += 2;
+        _snwprintf(resolved, MAX_PATH * 2 - 1, L"%ls\\%ls", st->notes_dir, rel);
+        resolved[MAX_PATH * 2 - 1] = L'\0';
+        normalize_path_slashes(resolved, resolved, MAX_PATH * 2);
+    }
+    if (_wcsicmp(resolved, norm_full) == 0) return 1;
+    if (base_name && base_name[0]) {
+        const wchar_t *bn = wcsrchr(resolved, L'\\');
+        bn = bn ? (bn + 1) : resolved;
+        if (_wcsicmp(bn, base_name) == 0 && wcschr(tmp, L'/') == NULL && wcschr(tmp, L'\\') == NULL)
+            return 1;
+    }
+    return 0;
+}
+
+static int body_references_image(const CsStore *st, const wchar_t *body,
+                                 const wchar_t *norm_full, const wchar_t *base_name)
+{
+    const wchar_t *p = body;
+    if (!body) return 0;
+    while (*p) {
+        /* Markdown image ![alt](path) */
+        if (p[0] == L'!' && p[1] == L'[') {
+            const wchar_t *cb = wcschr(p + 2, L']');
+            if (cb && cb[1] == L'(') {
+                const wchar_t *cp = wcschr(cb + 2, L')');
+                if (cp && token_matches_image_path(st, cb + 2, (size_t)(cp - (cb + 2)), norm_full, base_name))
+                    return 1;
+            }
+        }
+        /* Cosense / wiki [path] or [[path]] */
+        if (*p == L'[') {
+            const wchar_t *s = (p[1] == L'[') ? (p + 2) : (p + 1);
+            const wchar_t *ce = wcschr(s, L']');
+            if (ce && token_matches_image_path(st, s, (size_t)(ce - s), norm_full, base_name))
+                return 1;
+        }
+        p++;
+    }
+    return 0;
+}
+
+int cs_store_count_image_refs(const CsStore *st, const wchar_t *full_img_path, int exclude_page_idx)
+{
+    wchar_t norm[MAX_PATH * 2];
+    const wchar_t *bn;
+    int i, refs = 0;
+    if (!st || !full_img_path || !full_img_path[0]) return 0;
+    normalize_path_slashes(full_img_path, norm, MAX_PATH * 2);
+    bn = wcsrchr(norm, L'\\');
+    bn = bn ? (bn + 1) : norm;
+
+    for (i = 0; i < st->count; i++) {
+        if (i == exclude_page_idx) continue;
+        if (body_references_image(st, st->pages[i].body, norm, bn))
+            refs++;
+    }
+    return refs;
+}
+
+int cs_store_remove_image_from_page(CsStore *st, int page_idx, const wchar_t *full_img_path, int delete_file)
+{
+    wchar_t norm[MAX_PATH * 2];
+    const wchar_t *bn;
+    const wchar_t *body;
+    size_t blen;
+    wchar_t *out;
+    size_t oi = 0;
+    const wchar_t *p;
+    int removed_any = 0;
+
+    if (!st || page_idx < 0 || page_idx >= st->count || !full_img_path || !full_img_path[0])
+        return 0;
+    normalize_path_slashes(full_img_path, norm, MAX_PATH * 2);
+    bn = wcsrchr(norm, L'\\');
+    bn = bn ? (bn + 1) : norm;
+
+    body = st->pages[page_idx].body ? st->pages[page_idx].body : L"";
+    blen = wcslen(body);
+    out = (wchar_t *)malloc((blen + 4) * sizeof(wchar_t));
+    if (!out) return 0;
+
+    p = body;
+    while (*p) {
+        const wchar_t *eol = p;
+        const wchar_t *q = p;
+        size_t line_start_oi = oi;
+        int line_removed = 0;
+        while (*eol && *eol != L'\r' && *eol != L'\n') eol++;
+
+        while (q < eol) {
+            if (q[0] == L'!' && q + 1 < eol && q[1] == L'[') {
+                const wchar_t *cb = q + 2;
+                while (cb < eol && *cb != L']') cb++;
+                if (cb + 2 < eol && cb[1] == L'(') {
+                    const wchar_t *cp = cb + 2;
+                    while (cp < eol && *cp != L')') cp++;
+                    if (cp < eol && token_matches_image_path(st, cb + 2, (size_t)(cp - (cb + 2)), norm, bn)) {
+                        q = cp + 1;
+                        line_removed = 1;
+                        removed_any = 1;
+                        continue;
+                    }
+                }
+            }
+            if (*q == L'[') {
+                int dbl = (q + 1 < eol && q[1] == L'[') ? 1 : 0;
+                const wchar_t *s = q + (dbl ? 2 : 1);
+                const wchar_t *ce = s;
+                while (ce < eol && *ce != L']') ce++;
+                if (ce < eol && (!dbl || (ce + 1 < eol && ce[1] == L']')) &&
+                    token_matches_image_path(st, s, (size_t)(ce - s), norm, bn)) {
+                    q = ce + (dbl ? 2 : 1);
+                    line_removed = 1;
+                    removed_any = 1;
+                    continue;
+                }
+            }
+            out[oi++] = *q++;
+        }
+
+        if (line_removed) {
+            /* If the entire line became empty/whitespace, drop this line and its newline */
+            int only_ws = 1;
+            size_t k;
+            for (k = line_start_oi; k < oi; k++) {
+                if (!iswspace(out[k])) { only_ws = 0; break; }
+            }
+            if (only_ws && line_start_oi > 0) {
+                oi = line_start_oi;
+                p = eol;
+                if (*p == L'\r') p++;
+                if (*p == L'\n') p++;
+                continue;
+            }
+        }
+
+        p = eol;
+        if (*p == L'\r') out[oi++] = *p++;
+        if (*p == L'\n') out[oi++] = *p++;
+    }
+    out[oi] = L'\0';
+
+    if (removed_any) {
+        cs_store_save_page(st, page_idx, out);
+    }
+    free(out);
+
+    if (delete_file && !st->is_vault && cs_store_is_path_in_store(st, norm)) {
+        if (DeleteFileW(norm)) {
+            /* Try removing parent directory if it became empty (only inside image/ or _assets/) */
+            wchar_t parent[MAX_PATH * 2];
+            wchar_t *sl;
+            wcsncpy(parent, norm, MAX_PATH * 2 - 1);
+            parent[MAX_PATH * 2 - 1] = L'\0';
+            sl = wcsrchr(parent, L'\\');
+            if (sl) {
+                *sl = L'\0';
+                if (_wcsicmp(parent, st->notes_dir) != 0 && _wcsicmp(parent, st->assets_dir) != 0)
+                    RemoveDirectoryW(parent);
+            }
+        }
+    }
+    return removed_any || delete_file;
+}
+
+static int is_image_ext_w(const wchar_t *name)
+{
+    const wchar_t *ext = wcsrchr(name, L'.');
+    if (!ext) return 0;
+    return (_wcsicmp(ext, L".png") == 0 || _wcsicmp(ext, L".jpg") == 0 ||
+            _wcsicmp(ext, L".jpeg") == 0 || _wcsicmp(ext, L".webp") == 0 ||
+            _wcsicmp(ext, L".bmp") == 0 || _wcsicmp(ext, L".gif") == 0 ||
+            _wcsicmp(ext, L".tif") == 0 || _wcsicmp(ext, L".tiff") == 0);
+}
+
+static void clean_unused_images_dir(const CsStore *st, const wchar_t *dir, int dry_run, int *out_cnt)
+{
+    wchar_t pat[MAX_PATH * 2];
+    WIN32_FIND_DATAW fd;
+    HANDLE hf;
+
+    _snwprintf(pat, MAX_PATH * 2 - 1, L"%ls\\*", dir);
+    pat[MAX_PATH * 2 - 1] = L'\0';
+    hf = FindFirstFileW(pat, &fd);
+    if (hf == INVALID_HANDLE_VALUE) return;
+
+    do {
+        wchar_t child[MAX_PATH * 2];
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        _snwprintf(child, MAX_PATH * 2 - 1, L"%ls\\%ls", dir, fd.cFileName);
+        child[MAX_PATH * 2 - 1] = L'\0';
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            clean_unused_images_dir(st, child, dry_run, out_cnt);
+            if (!dry_run) RemoveDirectoryW(child);
+        } else if (is_image_ext_w(fd.cFileName)) {
+            if (cs_store_count_image_refs(st, child, -1) == 0) {
+                if (!dry_run) DeleteFileW(child);
+                if (out_cnt) (*out_cnt)++;
+            }
+        }
+    } while (FindNextFileW(hf, &fd));
+    FindClose(hf);
+}
+
+int cs_store_clean_unused_images(const CsStore *st, int dry_run, int *out_count)
+{
+    wchar_t dir1[MAX_PATH * 2], dir2[MAX_PATH * 2];
+    int cnt = 0;
+    if (out_count) *out_count = 0;
+    if (!st || st->is_vault || !st->notes_dir[0]) return 0;
+
+    _snwprintf(dir1, MAX_PATH * 2 - 1, L"%ls\\image", st->notes_dir);
+    dir1[MAX_PATH * 2 - 1] = L'\0';
+    clean_unused_images_dir(st, dir1, dry_run, &cnt);
+
+    _snwprintf(dir2, MAX_PATH * 2 - 1, L"%ls\\_assets", st->notes_dir);
+    dir2[MAX_PATH * 2 - 1] = L'\0';
+    clean_unused_images_dir(st, dir2, dry_run, &cnt);
+
+    if (out_count) *out_count = cnt;
+    return 1;
+}

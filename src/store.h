@@ -180,4 +180,10 @@ wchar_t *cs_decode_text_auto(const char *raw, size_t len);
 /* Scan all pages and reassign created/updated timestamps (and file times) from dates found in title/body */
 int  cs_store_reassign_dates_from_body(CsStore *st, int *updated_count);
 
+/* Image asset removal & unused image store cleanup */
+int  cs_store_is_path_in_store(const CsStore *st, const wchar_t *full_path);
+int  cs_store_count_image_refs(const CsStore *st, const wchar_t *full_img_path, int exclude_page_idx);
+int  cs_store_remove_image_from_page(CsStore *st, int page_idx, const wchar_t *full_img_path, int delete_file);
+int  cs_store_clean_unused_images(const CsStore *st, int dry_run, int *out_count);
+
 #endif /* COSENSE_STORE_H */

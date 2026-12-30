@@ -187,6 +187,9 @@ enum {
     IDM_CAL_ADD_TODO       = 2465,
     IDM_CAL_TOGGLE_DONE    = 2466,
     IDM_PROJ_REASSIGN_DATES = 2467,
+    IDM_CTX_IMG_DEL_REF     = 2468,
+    IDM_CTX_IMG_DEL_FILE    = 2469,
+    IDM_PROJ_CLEAN_UNUSED_IMAGES = 2470,
     IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
@@ -6734,6 +6737,99 @@ static void do_import_textpack_dialog(void)
         do_import_textpack_path(path);
 }
 
+static void show_image_context_menu(const wchar_t *full_img_path, int sx, int sy)
+{
+    HMENU hm;
+    int cmd, in_store;
+    if (!full_img_path || !full_img_path[0]) return;
+    in_store = (!g_app.store.is_vault && cs_store_is_path_in_store(&g_app.store, full_img_path));
+    hm = CreatePopupMenu();
+    if (!hm) return;
+
+    AppendMenuW(hm, MF_STRING, IDM_CTX_OPEN, L"\u5916\u90E8\u30D3\u30E5\u30FC\u30A2\u3067\u958B\u304F");
+    AppendMenuW(hm, MF_STRING, IDM_CTX_EXPLORE, L"\u30A8\u30AF\u30B9\u30D7\u30ED\u30FC\u30E9\u3067\u8868\u793A");
+    if (!g_app.on_home && g_app.cur_page >= 0 && g_app.cur_page < g_app.store.count) {
+        AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(hm, MF_STRING, IDM_CTX_IMG_DEL_REF, L"\u30E1\u30E2\u304B\u3089\u524A\u9664 (Store\u306E\u30D5\u30A1\u30A4\u30EB\u306F\u6B8B\u3059)");
+        if (in_store) {
+            AppendMenuW(hm, MF_STRING, IDM_CTX_IMG_DEL_FILE, L"\u30E1\u30E2\u3068Store (\u5B9F\u30D5\u30A1\u30A4\u30EB) \u304B\u3089\u5B8C\u5168\u524A\u9664...");
+        }
+    }
+
+    SetForegroundWindow(g_app.hwnd);
+    cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_RIGHTBUTTON, sx, sy, 0, g_app.hwnd, NULL);
+    PostMessageW(g_app.hwnd, WM_NULL, 0, 0);
+    DestroyMenu(hm);
+
+    if (cmd == IDM_CTX_OPEN) {
+        open_image_in_external_viewer(full_img_path);
+    } else if (cmd == IDM_CTX_EXPLORE) {
+        wchar_t arg[MAX_PATH * 2 + 16];
+        _snwprintf(arg, MAX_PATH * 2 + 15, L"/select,\"%ls\"", full_img_path);
+        arg[MAX_PATH * 2 + 15] = L'\0';
+        ShellExecuteW(g_app.hwnd, L"open", L"explorer.exe", arg, NULL, SW_SHOWNORMAL);
+    } else if (cmd == IDM_CTX_IMG_DEL_REF || cmd == IDM_CTX_IMG_DEL_FILE) {
+        int del_file = (cmd == IDM_CTX_IMG_DEL_FILE) ? 1 : 0;
+        wchar_t *old_b = NULL;
+        flush_current_page();
+        if (del_file) {
+            int other_refs = cs_store_count_image_refs(&g_app.store, full_img_path, g_app.cur_page);
+            wchar_t q[MAX_PATH * 2 + 256];
+            if (other_refs > 0) {
+                _snwprintf(q, MAX_PATH * 2 + 255,
+                           L"\u3053\u306E\u753B\u50CF\u306F\u4ED6\u306E %d \u4EF6\u306E\u30E1\u30E2\u304B\u3089\u3082\u53C2\u7167\u3055\u308C\u3066\u3044\u307E\u3059\u3002\n"
+                           L"\u672C\u5F53\u306B Store (\u5B9F\u30D5\u30A1\u30A4\u30EB) \u304B\u3089\u5B8C\u5168\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F\n\n%ls",
+                           other_refs, full_img_path);
+            } else {
+                _snwprintf(q, MAX_PATH * 2 + 255,
+                           L"\u3053\u306E\u753B\u50CF\u3092\u30E1\u30E2\u3068 Store (\u5B9F\u30D5\u30A1\u30A4\u30EB) \u304B\u3089\u5B8C\u5168\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F\n\n%ls",
+                           full_img_path);
+            }
+            q[MAX_PATH * 2 + 255] = L'\0';
+            if (MessageBoxW(g_app.hwnd, q, APP_TITLE, MB_YESNO | MB_ICONWARNING) != IDYES)
+                return;
+        }
+        if (g_app.cur_page >= 0 && g_app.cur_page < g_app.store.count) {
+            old_b = g_app.store.pages[g_app.cur_page].body ? _wcsdup(g_app.store.pages[g_app.cur_page].body) : NULL;
+            if (del_file) cs_render_clear_img_cache();
+            cs_store_remove_image_from_page(&g_app.store, g_app.cur_page, full_img_path, del_file);
+            if (!g_app.store.is_vault)
+                db_cache_record_save(&g_app.db, &g_app.store.pages[g_app.cur_page], old_b);
+            free(old_b);
+            open_page_by_index(g_app.cur_page, 0);
+        }
+    }
+}
+
+static void do_clean_unused_images(void)
+{
+    int cnt = 0;
+    wchar_t msg[256];
+    if (g_app.store.is_vault) {
+        MessageBoxW(g_app.hwnd, L"\u6697\u53F7\u5316\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3067\u306F\u3053\u306E\u6A5F\u80FD\u306F\u4F7F\u7528\u3067\u304D\u307E\u305B\u3093\u3002", APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    flush_current_page();
+    cs_store_clean_unused_images(&g_app.store, 1, &cnt);
+    if (cnt == 0) {
+        MessageBoxW(g_app.hwnd, L"\u3069\u306E\u30E1\u30E2\u304B\u3089\u3082\u53C2\u7167\u3055\u308C\u3066\u3044\u306A\u3044\u672A\u4F7F\u7528\u753B\u50CF\u306F\u3042\u308A\u307E\u305B\u3093\u3067\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    _snwprintf(msg, 255,
+               L"Store (image/ \u30FB _assets/) \u5185\u306B\u3001\u3069\u306E\u30E1\u30E2\u304B\u3089\u3082\u53C2\u7167\u3055\u308C\u3066\u3044\u306A\u3044\u753B\u50CF\u304C %d \u4EF6\u898B\u3064\u304B\u308A\u307E\u3057\u305F\u3002\n"
+               L"\u3053\u308C\u3089\u306E\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092 Store \u304B\u3089\u4E00\u62EC\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F", cnt);
+    msg[255] = L'\0';
+    if (MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_YESNO | MB_ICONWARNING) == IDYES) {
+        int del_cnt = 0;
+        cs_render_clear_img_cache();
+        cs_store_clean_unused_images(&g_app.store, 0, &del_cnt);
+        InvalidateRect(g_app.hwnd, NULL, FALSE);
+        _snwprintf(msg, 255, L"%d \u4EF6\u306E\u672A\u4F7F\u7528\u753B\u50CF\u3092 Store \u304B\u3089\u524A\u9664\u3057\u307E\u3057\u305F\u3002", del_cnt);
+        msg[255] = L'\0';
+        MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+    }
+}
+
 static void do_reassign_dates_from_body(int ask_confirm)
 {
     int upd = 0;
@@ -7283,6 +7379,7 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hProj, MF_STRING, IDM_EMPTY_TRASH,    L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...");
     AppendMenuW(hProj, MF_STRING, IDM_DB_COMPACT,     L"DB \u3092\u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316 (\u30B4\u30DF\u7BB1\u5B8C\u5168\u6D88\u53BB)(&C)...");
     AppendMenuW(hProj, MF_STRING, IDM_PROJ_REASSIGN_DATES, L"\u672C\u6587\u306E\u65E5\u4ED8\u304B\u3089\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066(&D)...");
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_CLEAN_UNUSED_IMAGES, L"\u672A\u4F7F\u7528\u306E\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092 Store \u304B\u3089\u524A\u9664(&G)...");
     AppendMenuW(hProj, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hProj, MF_STRING, IDM_OPEN_FOLDER, L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)");
 
@@ -7984,6 +8081,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_PROJ_REASSIGN_DATES:
             do_reassign_dates_from_body(1);
             break;
+        case IDM_PROJ_CLEAN_UNUSED_IMAGES:
+            do_clean_unused_images();
+            break;
         case IDM_DB_RESTORE_REV:
             do_db_restore_revision();
             break;
@@ -8556,6 +8656,23 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         refresh_query();
                         update_window_title();
                     }
+                }
+            }
+        } else {
+            POINT pt = { x, y };
+            if (PtInRect(&g_app.rc_imgstrip, pt)) {
+                int hi = cs_hit_test(&g_app.imgstrip_hits, x, y);
+                if (hi >= 0 && g_app.imgstrip_hits.items[hi].target[0]) {
+                    POINT sp = { x, y };
+                    ClientToScreen(hwnd, &sp);
+                    show_image_context_menu(g_app.imgstrip_hits.items[hi].target, sp.x, sp.y);
+                }
+            } else if (PtInRect(&g_app.rc_preview, pt)) {
+                int hi = cs_hit_test(&g_app.prev_hits, x, y);
+                if (hi >= 0 && g_app.prev_hits.items[hi].kind == 3 && g_app.prev_hits.items[hi].target[0]) {
+                    POINT sp = { x, y };
+                    ClientToScreen(hwnd, &sp);
+                    show_image_context_menu(g_app.prev_hits.items[hi].target, sp.x, sp.y);
                 }
             }
         }
