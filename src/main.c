@@ -252,6 +252,8 @@ typedef struct App {
     HWND        h_proj, h_tree_btn, h_home, h_back, h_fwd, h_srch, h_sort, h_list_btn, h_new, h_img, h_grep, h_filer, h_howm, h_clip_btn, h_pad_btn, h_view, h_pin, h_theme, h_help_btn, h_status;
     HWND        h_tt;
     HWND        h_tree;
+    HIMAGELIST  h_tree_iml;
+    int         tree_initialized;
     HWND        h_fmt[FMT_BTN_COUNT];
     HWND        h_read_btn[READ_BTN_COUNT];
     HWND        h_editor;
@@ -2983,15 +2985,224 @@ static void tree_group_add(TreeGroup **arr, int *cnt, int *cap, const wchar_t *k
     }
 }
 
-static HTREEITEM tree_insert_item(HTREEITEM parent, const wchar_t *text, LPARAM lparam)
+enum {
+    TICO_PIN     = 0,
+    TICO_RECENT  = 1,
+    TICO_FOLDER  = 2,
+    TICO_TAG     = 3,
+    TICO_CAL     = 4,
+    TICO_TRASH   = 5,
+    TICO_DOC     = 6,
+    TICO_DOC_DEL = 7,
+    TICO_COUNT   = 8
+};
+
+static HIMAGELIST build_tree_image_list(void)
+{
+    HIMAGELIST iml = ImageList_Create(16, 16, ILC_COLOR24 | ILC_MASK, TICO_COUNT, 2);
+    HDC sdc, mdc;
+    HBITMAP bmp;
+    HGDIOBJ old_bmp;
+    COLORREF mask_col = RGB(255, 0, 255);
+    HBRUSH br_mask;
+    int i;
+    if (!iml) return NULL;
+
+    sdc = GetDC(NULL);
+    mdc = CreateCompatibleDC(sdc);
+    br_mask = CreateSolidBrush(mask_col);
+
+    for (i = 0; i < TICO_COUNT; i++) {
+        RECT r = { 0, 0, 16, 16 };
+        bmp = CreateCompatibleBitmap(sdc, 16, 16);
+        old_bmp = SelectObject(mdc, bmp);
+        FillRect(mdc, &r, br_mask);
+
+        if (i == TICO_PIN) {
+            /* Gold star / pin */
+            HBRUSH b = CreateSolidBrush(RGB(245, 180, 40));
+            HPEN p = CreatePen(PS_SOLID, 1, RGB(180, 120, 15));
+            HGDIOBJ ob = SelectObject(mdc, b), op = SelectObject(mdc, p);
+            POINT pts[10] = {
+                {8,1},{10,5},{14,6},{11,9},{12,14},
+                {8,11},{4,14},{5,9},{2,6},{6,5}
+            };
+            Polygon(mdc, pts, 10);
+            SelectObject(mdc, ob); SelectObject(mdc, op);
+            DeleteObject(b); DeleteObject(p);
+        } else if (i == TICO_RECENT) {
+            /* Sky-blue clock */
+            HBRUSH b = CreateSolidBrush(RGB(228, 244, 255));
+            HPEN p = CreatePen(PS_SOLID, 1, RGB(45, 136, 215));
+            HGDIOBJ ob = SelectObject(mdc, b), op = SelectObject(mdc, p);
+            Ellipse(mdc, 2, 2, 14, 14);
+            MoveToEx(mdc, 8, 4, NULL); LineTo(mdc, 8, 8); LineTo(mdc, 11, 9);
+            SelectObject(mdc, ob); SelectObject(mdc, op);
+            DeleteObject(b); DeleteObject(p);
+        } else if (i == TICO_FOLDER) {
+            /* Warm amber folder */
+            HBRUSH b = CreateSolidBrush(RGB(246, 200, 82));
+            HPEN p = CreatePen(PS_SOLID, 1, RGB(182, 134, 34));
+            HGDIOBJ ob = SelectObject(mdc, b), op = SelectObject(mdc, p);
+            POINT pts[6] = { {2,4},{6,4},{7,6},{14,6},{14,13},{2,13} };
+            Polygon(mdc, pts, 6);
+            SelectObject(mdc, ob); SelectObject(mdc, op);
+            DeleteObject(b); DeleteObject(p);
+        } else if (i == TICO_TAG) {
+            /* Emerald tag */
+            HBRUSH b = CreateSolidBrush(RGB(62, 186, 132));
+            HPEN p = CreatePen(PS_SOLID, 1, RGB(34, 128, 88));
+            HGDIOBJ ob = SelectObject(mdc, b), op = SelectObject(mdc, p);
+            POINT pts[5] = { {2,3},{8,3},{14,9},{9,14},{2,8} };
+            Polygon(mdc, pts, 5);
+            SetPixel(mdc, 5, 6, RGB(255, 255, 255));
+            SetPixel(mdc, 6, 6, RGB(255, 255, 255));
+            SelectObject(mdc, ob); SelectObject(mdc, op);
+            DeleteObject(b); DeleteObject(p);
+        } else if (i == TICO_CAL) {
+            /* Indigo calendar */
+            HBRUSH bw = CreateSolidBrush(RGB(245, 248, 255));
+            HBRUSH bh = CreateSolidBrush(RGB(92, 112, 224));
+            HPEN p = CreatePen(PS_SOLID, 1, RGB(70, 88, 178));
+            HGDIOBJ ob = SelectObject(mdc, bw), op = SelectObject(mdc, p);
+            RECT hdr = { 2, 3, 14, 7 };
+            Rectangle(mdc, 2, 3, 14, 14);
+            FillRect(mdc, &hdr, bh);
+            MoveToEx(mdc, 5, 2, NULL); LineTo(mdc, 5, 4);
+            MoveToEx(mdc, 11, 2, NULL); LineTo(mdc, 11, 4);
+            MoveToEx(mdc, 4, 9, NULL); LineTo(mdc, 12, 9);
+            MoveToEx(mdc, 4, 11, NULL); LineTo(mdc, 10, 11);
+            SelectObject(mdc, ob); SelectObject(mdc, op);
+            DeleteObject(bw); DeleteObject(bh); DeleteObject(p);
+        } else if (i == TICO_TRASH) {
+            /* Coral/gray trash bin */
+            HBRUSH b = CreateSolidBrush(RGB(224, 120, 112));
+            HPEN p = CreatePen(PS_SOLID, 1, RGB(158, 66, 60));
+            HGDIOBJ ob = SelectObject(mdc, b), op = SelectObject(mdc, p);
+            Rectangle(mdc, 4, 5, 12, 14);
+            MoveToEx(mdc, 3, 4, NULL); LineTo(mdc, 13, 4);
+            MoveToEx(mdc, 6, 3, NULL); LineTo(mdc, 10, 3);
+            MoveToEx(mdc, 6, 7, NULL); LineTo(mdc, 6, 12);
+            MoveToEx(mdc, 9, 7, NULL); LineTo(mdc, 9, 12);
+            SelectObject(mdc, ob); SelectObject(mdc, op);
+            DeleteObject(b); DeleteObject(p);
+        } else {
+            /* Document page (active or deleted) */
+            int del = (i == TICO_DOC_DEL);
+            HBRUSH b = CreateSolidBrush(del ? RGB(210, 212, 218) : RGB(250, 252, 255));
+            HPEN p = CreatePen(PS_SOLID, 1, del ? RGB(130, 134, 142) : RGB(90, 136, 198));
+            HPEN pl = CreatePen(PS_SOLID, 1, del ? RGB(158, 162, 170) : RGB(156, 178, 206));
+            HGDIOBJ ob = SelectObject(mdc, b), op = SelectObject(mdc, p);
+            POINT pts[5] = { {3,2},{10,2},{13,5},{13,14},{3,14} };
+            Polygon(mdc, pts, 5);
+            MoveToEx(mdc, 10, 2, NULL); LineTo(mdc, 10, 5); LineTo(mdc, 13, 5);
+            SelectObject(mdc, pl);
+            MoveToEx(mdc, 5, 8, NULL); LineTo(mdc, 11, 8);
+            MoveToEx(mdc, 5, 11, NULL); LineTo(mdc, 10, 11);
+            SelectObject(mdc, ob); SelectObject(mdc, op);
+            DeleteObject(b); DeleteObject(p); DeleteObject(pl);
+        }
+
+        SelectObject(mdc, old_bmp);
+        ImageList_AddMasked(iml, bmp, mask_col);
+        DeleteObject(bmp);
+    }
+
+    DeleteObject(br_mask);
+    DeleteDC(mdc);
+    ReleaseDC(NULL, sdc);
+    return iml;
+}
+
+static void tree_norm_key(const wchar_t *text, wchar_t *out, size_t cap)
+{
+    size_t len;
+    wcsncpy(out, text ? text : L"", cap - 1);
+    out[cap - 1] = L'\0';
+    len = wcslen(out);
+    if (len > 3 && out[len - 1] == L')') {
+        size_t k = len - 2;
+        while (k > 0 && out[k] >= L'0' && out[k] <= L'9') k--;
+        if (k > 1 && out[k] == L'(' && out[k - 1] == L' ') {
+            out[k - 1] = L'\0';
+        }
+    }
+}
+
+typedef struct TreeExpList {
+    wchar_t keys[64][128];
+    int     cnt;
+} TreeExpList;
+
+static void tree_collect_expanded_rec(HTREEITEM h, TreeExpList *el)
+{
+    while (h && el->cnt < 64) {
+        TVITEMW it;
+        wchar_t buf[128];
+        memset(&it, 0, sizeof(it));
+        it.mask = TVIF_STATE | TVIF_TEXT | TVIF_PARAM;
+        it.hItem = h;
+        it.stateMask = TVIS_EXPANDED;
+        it.pszText = buf;
+        it.cchTextMax = 128;
+        if (TreeView_GetItem(g_app.h_tree, &it)) {
+            if (it.lParam == (LPARAM)-1 && (it.state & TVIS_EXPANDED)) {
+                tree_norm_key(buf, el->keys[el->cnt], 128);
+                el->cnt++;
+            }
+        }
+        {
+            HTREEITEM ch = TreeView_GetChild(g_app.h_tree, h);
+            if (ch) tree_collect_expanded_rec(ch, el);
+        }
+        h = TreeView_GetNextSibling(g_app.h_tree, h);
+    }
+}
+
+static int tree_was_expanded(const TreeExpList *el, const wchar_t *label)
+{
+    wchar_t key[128];
+    int i;
+    tree_norm_key(label, key, 128);
+    for (i = 0; i < el->cnt; i++) {
+        if (_wcsicmp(el->keys[i], key) == 0) return 1;
+    }
+    return 0;
+}
+
+static void tree_restore_expanded_rec(HTREEITEM h, const TreeExpList *el)
+{
+    while (h) {
+        TVITEMW it;
+        wchar_t buf[128];
+        memset(&it, 0, sizeof(it));
+        it.mask = TVIF_TEXT | TVIF_PARAM;
+        it.hItem = h;
+        it.pszText = buf;
+        it.cchTextMax = 128;
+        if (TreeView_GetItem(g_app.h_tree, &it) && it.lParam == (LPARAM)-1) {
+            if (tree_was_expanded(el, buf))
+                TreeView_Expand(g_app.h_tree, h, TVE_EXPAND);
+        }
+        {
+            HTREEITEM ch = TreeView_GetChild(g_app.h_tree, h);
+            if (ch) tree_restore_expanded_rec(ch, el);
+        }
+        h = TreeView_GetNextSibling(g_app.h_tree, h);
+    }
+}
+
+static HTREEITEM tree_insert_item(HTREEITEM parent, const wchar_t *text, LPARAM lparam, int img_idx)
 {
     TVINSERTSTRUCTW tvis;
     memset(&tvis, 0, sizeof(tvis));
     tvis.hParent = parent;
     tvis.hInsertAfter = TVI_LAST;
-    tvis.item.mask = TVIF_TEXT | TVIF_PARAM;
+    tvis.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
     tvis.item.pszText = (LPWSTR)text;
     tvis.item.lParam = lparam;
+    tvis.item.iImage = img_idx;
+    tvis.item.iSelectedImage = img_idx;
     return TreeView_InsertItem(g_app.h_tree, &tvis);
 }
 
@@ -3012,7 +3223,7 @@ static HTREEITEM tree_find_or_add_folder(HTREEITEM parent, const wchar_t *seg)
         }
         h = TreeView_GetNextSibling(g_app.h_tree, h);
     }
-    return tree_insert_item(parent, seg, (LPARAM)-1);
+    return tree_insert_item(parent, seg, (LPARAM)-1, TICO_FOLDER);
 }
 
 static void refresh_tree(void)
@@ -3023,8 +3234,18 @@ static void refresh_tree(void)
     HTREEITEM h_all;
     TreeGroup *tags = NULL; int tag_cnt = 0, tag_cap = 0;
     TreeGroup *months = NULL; int mon_cnt = 0, mon_cap = 0;
+    TreeExpList exp_state;
 
     if (!g_app.h_tree || !IsWindow(g_app.h_tree)) return;
+
+    memset(&exp_state, 0, sizeof(exp_state));
+    if (g_app.tree_initialized) {
+        tree_collect_expanded_rec(TreeView_GetRoot(g_app.h_tree), &exp_state);
+    } else {
+        /* First build only: expand "すべて" by default; keep other groups collapsed */
+        wcscpy(exp_state.keys[exp_state.cnt++], L"\u3059\u3079\u3066");
+        g_app.tree_initialized = 1;
+    }
 
     g_app.in_tree_rebuild = 1;
     SendMessageW(g_app.h_tree, WM_SETREDRAW, FALSE, 0);
@@ -3044,15 +3265,14 @@ static void refresh_tree(void)
         if (g_app.store.pages[order[i]].pinned) pin_cnt++;
     if (pin_cnt > 0) {
         HTREEITEM h_pin;
-        _snwprintf(lbl, 159, L"\u2605 \u30D4\u30F3\u7559\u3081 (%d)", pin_cnt);
+        _snwprintf(lbl, 159, L"\u30D4\u30F3\u7559\u3081 (%d)", pin_cnt);
         lbl[159] = L'\0';
-        h_pin = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1);
+        h_pin = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_PIN);
         for (i = 0; i < n; i++) {
             int pidx = order[i];
             if (g_app.store.pages[pidx].pinned)
-                tree_insert_item(h_pin, g_app.store.pages[pidx].title, (LPARAM)pidx);
+                tree_insert_item(h_pin, g_app.store.pages[pidx].title, (LPARAM)pidx, TICO_DOC);
         }
-        TreeView_Expand(g_app.h_tree, h_pin, TVE_EXPAND);
     }
 
     /* 1b. Recently Accessed */
@@ -3063,18 +3283,17 @@ static void refresh_tree(void)
             HTREEITEM h_rec;
             _snwprintf(lbl, 159, L"\u6700\u8FD1\u898B\u305F\u30DA\u30FC\u30B8 (%d)", rcnt);
             lbl[159] = L'\0';
-            h_rec = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1);
+            h_rec = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_RECENT);
             for (i = 0; i < rcnt; i++) {
-                tree_insert_item(h_rec, g_app.store.pages[rec[i]].title, (LPARAM)rec[i]);
+                tree_insert_item(h_rec, g_app.store.pages[rec[i]].title, (LPARAM)rec[i], TICO_DOC);
             }
-            TreeView_Expand(g_app.h_tree, h_rec, TVE_EXPAND);
         }
     }
 
     /* 2. All pages with '/' hierarchy */
     _snwprintf(lbl, 159, L"\u3059\u3079\u3066 (%d)", n);
     lbl[159] = L'\0';
-    h_all = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1);
+    h_all = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_FOLDER);
     for (i = 0; i < n; i++) {
         int pidx = order[i];
         const CsPage *p = &g_app.store.pages[pidx];
@@ -3092,7 +3311,7 @@ static void refresh_tree(void)
             }
             cur = slash + 1;
         }
-        tree_insert_item(parent, cur[0] ? cur : p->title, (LPARAM)pidx);
+        tree_insert_item(parent, cur[0] ? cur : p->title, (LPARAM)pidx, TICO_DOC);
 
         /* Collect tags/links & months */
         for (j = 0; j < p->link_cnt; j++) {
@@ -3110,23 +3329,22 @@ static void refresh_tree(void)
             }
         }
     }
-    TreeView_Expand(g_app.h_tree, h_all, TVE_EXPAND);
 
     /* 3. Tags */
     if (tag_cnt > 0) {
         HTREEITEM h_tags;
         qsort(tags, (size_t)tag_cnt, sizeof(TreeGroup), cmp_tree_group_asc);
-        _snwprintf(lbl, 159, L"# \u30BF\u30B0\u5225 (%d)", tag_cnt);
+        _snwprintf(lbl, 159, L"\u30BF\u30B0\u5225 (%d)", tag_cnt);
         lbl[159] = L'\0';
-        h_tags = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1);
+        h_tags = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_TAG);
         for (i = 0; i < tag_cnt; i++) {
             HTREEITEM ht;
             _snwprintf(lbl, 159, L"#%ls (%d)", tags[i].key, tags[i].cnt);
             lbl[159] = L'\0';
-            ht = tree_insert_item(h_tags, lbl, (LPARAM)-1);
+            ht = tree_insert_item(h_tags, lbl, (LPARAM)-1, TICO_TAG);
             for (j = 0; j < tags[i].cnt; j++) {
                 int pidx = tags[i].pages[j];
-                tree_insert_item(ht, g_app.store.pages[pidx].title, (LPARAM)pidx);
+                tree_insert_item(ht, g_app.store.pages[pidx].title, (LPARAM)pidx, TICO_DOC);
             }
             free(tags[i].pages);
         }
@@ -3139,15 +3357,15 @@ static void refresh_tree(void)
         qsort(months, (size_t)mon_cnt, sizeof(TreeGroup), cmp_tree_group_desc);
         _snwprintf(lbl, 159, L"\u66F4\u65B0\u6708\u5225 (%d)", mon_cnt);
         lbl[159] = L'\0';
-        h_mons = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1);
+        h_mons = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_CAL);
         for (i = 0; i < mon_cnt; i++) {
             HTREEITEM hm;
             _snwprintf(lbl, 159, L"%ls (%d)", months[i].key, months[i].cnt);
             lbl[159] = L'\0';
-            hm = tree_insert_item(h_mons, lbl, (LPARAM)-1);
+            hm = tree_insert_item(h_mons, lbl, (LPARAM)-1, TICO_CAL);
             for (j = 0; j < months[i].cnt; j++) {
                 int pidx = months[i].pages[j];
-                tree_insert_item(hm, g_app.store.pages[pidx].title, (LPARAM)pidx);
+                tree_insert_item(hm, g_app.store.pages[pidx].title, (LPARAM)pidx, TICO_DOC);
             }
             free(months[i].pages);
         }
@@ -3169,11 +3387,11 @@ static void refresh_tree(void)
                 HTREEITEM h_tr;
                 _snwprintf(lbl, 159, L"\u30B4\u30DF\u7BB1 (%d)", dcnt);
                 lbl[159] = L'\0';
-                h_tr = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1);
+                h_tr = tree_insert_item(TVI_ROOT, lbl, (LPARAM)-1, TICO_TRASH);
                 for (i = 0; i < rcnt; i++) {
                     if (_wcsicmp(revs[i].reason, L"delete") == 0 &&
                         cs_store_find(&g_app.store, revs[i].title) < 0) {
-                        tree_insert_item(h_tr, revs[i].title, (LPARAM)(-(1000 + (INT_PTR)revs[i].id)));
+                        tree_insert_item(h_tr, revs[i].title, (LPARAM)(-(1000 + (INT_PTR)revs[i].id)), TICO_DOC_DEL);
                     }
                 }
             }
@@ -3181,6 +3399,7 @@ static void refresh_tree(void)
         }
     }
 
+    tree_restore_expanded_rec(TreeView_GetRoot(g_app.h_tree), &exp_state);
     free(order);
     SendMessageW(g_app.h_tree, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(g_app.h_tree, NULL, FALSE);
@@ -6317,6 +6536,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                                        0, 0, 0, 0, hwnd, (HMENU)IDC_TREE, hi, NULL);
         if (g_app.h_tree) {
             SendMessageW(g_app.h_tree, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+            g_app.h_tree_iml = build_tree_image_list();
+            if (g_app.h_tree_iml)
+                TreeView_SetImageList(g_app.h_tree, g_app.h_tree_iml, TVSIL_NORMAL);
             TreeView_SetBkColor(g_app.h_tree, g_app.rctx.th.panel_bg);
             TreeView_SetTextColor(g_app.h_tree, g_app.rctx.th.text);
             TreeView_SetLineColor(g_app.h_tree, g_app.rctx.th.border);
@@ -7498,6 +7720,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
 
     case WM_DESTROY:
+        if (g_app.h_tree_iml) {
+            ImageList_Destroy(g_app.h_tree_iml);
+            g_app.h_tree_iml = NULL;
+        }
         PostQuitMessage(0);
         return 0;
     }
