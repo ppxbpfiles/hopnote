@@ -1443,16 +1443,49 @@ int cs_render_preview(
         if (line_no == 0) {
             const wchar_t *ts = s;
             RECT tr = { area->left + pad, y, max_x, y + 36 };
+            wchar_t dbuf[32] = L"";
             while (ts < eol && *ts == L'#') ts++;
             if (ts > s && ts < eol && (*ts == L' ' || *ts == L'\t')) {
                 while (ts < eol && (*ts == L' ' || *ts == L'\t')) ts++;
             } else {
                 ts = s;
             }
+            if (st && eol > ts) {
+                wchar_t tkey[CS_MAX_TITLE];
+                size_t tlen = (size_t)(eol - ts);
+                int pidx;
+                if (tlen >= CS_MAX_TITLE) tlen = CS_MAX_TITLE - 1;
+                memcpy(tkey, ts, tlen * sizeof(wchar_t));
+                tkey[tlen] = L'\0';
+                while (tlen > 0 && (tkey[tlen - 1] == L' ' || tkey[tlen - 1] == L'\t'))
+                    tkey[--tlen] = L'\0';
+                pidx = cs_store_find(st, tkey);
+                if (pidx >= 0 && pidx < st->count) {
+                    int64_t uts = st->pages[pidx].updated ? st->pages[pidx].updated : st->pages[pidx].created;
+                    if (uts > 0) {
+                        time_t tt = (time_t)uts;
+                        struct tm *tmv = localtime(&tt);
+                        if (tmv) {
+                            _snwprintf(dbuf, 31, L"%04d-%02d-%02d %02d:%02d",
+                                       tmv->tm_year + 1900, tmv->tm_mon + 1, tmv->tm_mday,
+                                       tmv->tm_hour, tmv->tm_min);
+                            dbuf[31] = L'\0';
+                        }
+                    }
+                }
+            }
+            if (dbuf[0] && tr.right - tr.left > 180)
+                tr.right -= 116;
             SelectObject(hdc, rc->f_title);
             SetTextColor(hdc, th->text);
             if (tr.bottom >= area->top && tr.top <= area->bottom) {
                 DrawTextW(hdc, ts, (int)(eol - ts), &tr, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+                if (dbuf[0]) {
+                    RECT dr = { tr.right + 6, y + 10, max_x, y + 28 };
+                    SelectObject(hdc, rc->f_small);
+                    SetTextColor(hdc, th->text_dim);
+                    DrawTextW(hdc, dbuf, -1, &dr, DT_RIGHT | DT_BOTTOM | DT_SINGLELINE);
+                }
                 {
                     HPEN sep = CreatePen(PS_SOLID, 1, th->border);
                     HGDIOBJ op = SelectObject(hdc, sep);

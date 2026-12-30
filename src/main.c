@@ -2702,7 +2702,7 @@ static void make_new_page_initial_body(wchar_t *out, size_t cap)
 {
     SYSTEMTIME st;
     GetLocalTime(&st);
-    _snwprintf(out, cap - 1, L"%04d-%02d-%02d %02d:%02d\r\n\r\n",
+    _snwprintf(out, cap - 1, L"> #%04d-%02d-%02d `%02d:%02d`\r\n\r\n",
                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
     out[cap - 1] = L'\0';
 }
