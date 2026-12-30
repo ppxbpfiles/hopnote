@@ -5,6 +5,7 @@
 #include "db_cache.h"
 #include "susie_img.h"
 #include "ext_search.h"
+#include "textpack.h"
 #include "version_info.h"
 #include <commctrl.h>
 
@@ -157,6 +158,9 @@ enum {
     IDM_DB_RESTORE_ALL = 2048,
     IDM_DB_BACKUP   = 2049,
     IDM_DB_COMPACT  = 2097,
+    IDM_EXPORT_TEXTPACK = 2098,
+    IDM_IMPORT_TEXTPACK = 2099,
+    IDM_CTX_TEXTPACK    = 2100,
     IDM_CONV_TO_MD  = 2050,
     IDM_CONV_TO_CS  = 2051,
     IDM_OPEN_EXT_ED = 2017,
@@ -3983,6 +3987,7 @@ static void update_menu_checks(void)
         EnableMenuItem(g_app.h_menubar, IDM_VIEW_PIN, MF_BYCOMMAND | (on_page ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(g_app.h_menubar, IDM_DELETE_PAGE, MF_BYCOMMAND | (on_page ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(g_app.h_menubar, IDM_DUPLICATE_PAGE, MF_BYCOMMAND | (on_page ? MF_ENABLED : MF_GRAYED));
+        EnableMenuItem(g_app.h_menubar, IDM_EXPORT_TEXTPACK, MF_BYCOMMAND | (on_page ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(g_app.h_menubar, IDM_MOVE_TO_PROJ, MF_BYCOMMAND | ((on_page && g_app.proj_cnt > 1) ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(g_app.h_menubar, IDM_ATTACH_FILE, MF_BYCOMMAND | (on_page ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(g_app.h_menubar, IDM_OPEN_EXT_ED, MF_BYCOMMAND | ((on_page || g_app.store.count > 0) ? MF_ENABLED : MF_GRAYED));
@@ -6040,6 +6045,78 @@ static void paint_main(HWND hwnd)
 /* -------------------------------------------------------------------------
  * JSON Import / Export dialogs
  * ------------------------------------------------------------------------- */
+static void do_export_textpack_page(int page_idx)
+{
+    OPENFILENAMEW ofn;
+    wchar_t path[MAX_PATH * 2];
+    const CsPage *p;
+    size_t i;
+    int acnt = 0;
+
+    if (page_idx < 0 || page_idx >= g_app.store.count) return;
+    flush_current_page();
+    p = &g_app.store.pages[page_idx];
+    _snwprintf(path, MAX_PATH * 2 - 1, L"%ls.textpack", p->title[0] ? p->title : L"note");
+    path[MAX_PATH * 2 - 1] = L'\0';
+    for (i = 0; path[i]; i++) {
+        if (wcschr(L"\\/:*?\"<>|", path[i])) path[i] = L'_';
+    }
+
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_app.hwnd;
+    ofn.lpstrFilter = L"TextPack (*.textpack)\0*.textpack\0Markdown Zip (*.mdz)\0*.mdz\0All Files (*.*)\0*.*\0";
+    ofn.lpstrDefExt = L"textpack";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH * 2;
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    if (GetSaveFileNameW(&ofn)) {
+        if (textpack_export_page(&g_app.store, page_idx, path, &acnt)) {
+            wchar_t msg[192];
+            _snwprintf(msg, 191,
+                       L"TextPack \u3092\u66F8\u304D\u51FA\u3057\u307E\u3057\u305F\u3002\n(\u540C\u68B1\u753B\u50CF\u30FB\u6DFB\u4ED8: %d \u4EF6)", acnt);
+            msg[191] = L'\0';
+            MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        } else {
+            MessageBoxW(g_app.hwnd, L"TextPack \u306E\u66F8\u304D\u51FA\u3057\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONWARNING);
+        }
+    }
+}
+
+static void do_import_textpack_path(const wchar_t *path)
+{
+    int pidx = -1, acnt = 0;
+    flush_current_page();
+    if (textpack_import_file(&g_app.store, path, &pidx, &acnt) && pidx >= 0) {
+        wchar_t msg[192];
+        if (!g_app.store.is_vault)
+            db_cache_record_save(&g_app.db, &g_app.store.pages[pidx], NULL);
+        refresh_tree();
+        open_page_by_index(pidx, 1);
+        _snwprintf(msg, 191,
+                   L"TextPack \u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002\n(\u753B\u50CF\u30FB\u6DFB\u4ED8: %d \u4EF6)", acnt);
+        msg[191] = L'\0';
+        MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+    } else {
+        MessageBoxW(g_app.hwnd, L"TextPack \u306E\u8AAD\u307F\u8FBC\u307F\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONWARNING);
+    }
+}
+
+static void do_import_textpack_dialog(void)
+{
+    OPENFILENAMEW ofn;
+    wchar_t path[MAX_PATH * 2] = L"";
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_app.hwnd;
+    ofn.lpstrFilter = L"TextPack / MDZ (*.textpack;*.mdz)\0*.textpack;*.mdz\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH * 2;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (GetOpenFileNameW(&ofn))
+        do_import_textpack_path(path);
+}
+
 static void do_import_csv(void)
 {
     OPENFILENAMEW ofn;
@@ -6329,6 +6406,8 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hFile, MF_STRING, IDM_DELETE_PAGE, L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664(&D)");
     AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hFile, MF_STRING, IDM_EXPORT_HTML, L"HTML \u66F8\u304D\u51FA\u3057 (Android/\u30D6\u30E9\u30A6\u30B6\u7528)(&H)...");
+    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_TEXTPACK, L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 TextPack (.textpack) \u3067\u66F8\u304D\u51FA\u3059(&P)...");
+    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_TEXTPACK, L"TextPack (.textpack / .mdz) \u3092\u8AAD\u307F\u8FBC\u3080...");
     AppendMenuW(hFile, MF_STRING, IDM_IMPORT_JSON, L"Cosense JSON \u3092\u8AAD\u307F\u8FBC\u3080(&I)...");
     AppendMenuW(hFile, MF_STRING, IDM_IMPORT_CSV,  L"CSV \u3092\u8AAD\u307F\u8FBC\u3080(&C)...");
     AppendMenuW(hFile, MF_STRING, IDM_EXPORT_JSON, L"Cosense JSON \u3092\u66F8\u304D\u51FA\u3059(&E)...");
@@ -6687,6 +6766,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                             AppendMenuW(hm, MF_STRING, IDM_CTX_OPEN, L"\u958B\u304F");
                             AppendMenuW(hm, MF_STRING, IDM_CTX_EXT_ED, L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F");
                             AppendMenuW(hm, MF_STRING, IDM_CTX_DUP, L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u8907\u88FD...");
+                            AppendMenuW(hm, MF_STRING, IDM_CTX_TEXTPACK, L"TextPack (.textpack) \u3067\u66F8\u304D\u51FA\u3059...");
                             append_move_to_project_submenu(hm);
                             AppendMenuW(hm, MF_STRING | (g_app.store.pages[pidx].pinned ? MF_CHECKED : 0),
                                         IDM_CTX_PIN, L"\u30D4\u30F3\u7559\u3081");
@@ -6701,6 +6781,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                                 open_page_in_external_editor(pidx);
                             } else if (cmd == IDM_CTX_DUP) {
                                 duplicate_page_by_index(pidx);
+                            } else if (cmd == IDM_CTX_TEXTPACK) {
+                                do_export_textpack_page(pidx);
                             } else if (cmd >= IDM_MOVE_PROJ_BASE && cmd < IDM_MOVE_PROJ_BASE + g_app.proj_cnt) {
                                 move_page_to_project_idx(pidx, cmd - IDM_MOVE_PROJ_BASE);
                             } else if (cmd == IDM_CTX_PIN) {
@@ -7286,6 +7368,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_IMPORT_CSV:
             do_import_csv();
             break;
+        case IDM_EXPORT_TEXTPACK:
+            if (!g_app.on_home && g_app.cur_page >= 0)
+                do_export_textpack_page(g_app.cur_page);
+            break;
+        case IDM_IMPORT_TEXTPACK:
+            do_import_textpack_dialog();
+            break;
         case IDM_EXPORT_JSON:
             do_export_json();
             break;
@@ -7455,6 +7544,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 AppendMenuW(hm, MF_STRING, IDM_CTX_OPEN, L"\u958B\u304F");
                 AppendMenuW(hm, MF_STRING, IDM_CTX_EXT_ED, L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F (Shift+\u30AF\u30EA\u30C3\u30AF)");
                 AppendMenuW(hm, MF_STRING, IDM_CTX_DUP, L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u8907\u88FD...");
+                AppendMenuW(hm, MF_STRING, IDM_CTX_TEXTPACK, L"TextPack (.textpack) \u3067\u66F8\u304D\u51FA\u3059...");
                 append_move_to_project_submenu(hm);
                 AppendMenuW(hm, MF_STRING | (g_app.store.pages[pidx].pinned ? MF_CHECKED : 0),
                             IDM_CTX_PIN, L"\u30D4\u30F3\u7559\u3081");
@@ -7471,6 +7561,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     open_page_in_external_editor(pidx);
                 } else if (cmd == IDM_CTX_DUP) {
                     duplicate_page_by_index(pidx);
+                } else if (cmd == IDM_CTX_TEXTPACK) {
+                    do_export_textpack_page(pidx);
                 } else if (cmd >= IDM_MOVE_PROJ_BASE && cmd < IDM_MOVE_PROJ_BASE + g_app.proj_cnt) {
                     move_page_to_project_idx(pidx, cmd - IDM_MOVE_PROJ_BASE);
                 } else if (cmd == IDM_CTX_PIN) {
@@ -7562,6 +7654,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         refresh_tree();
                         show_home();
                     }
+                } else if (ext && (_wcsicmp(ext, L".textpack") == 0 || _wcsicmp(ext, L".mdz") == 0)) {
+                    do_import_textpack_path(fpath);
                 } else if (ext && (_wcsicmp(ext, L".md") == 0 || _wcsicmp(ext, L".sb") == 0 ||
                                    _wcsicmp(ext, L".scb") == 0 || _wcsicmp(ext, L".txt") == 0)) {
                     int idx;
