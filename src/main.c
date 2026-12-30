@@ -6302,10 +6302,42 @@ static void do_import_text(void)
     }
 }
 
+static void make_unique_import_project_dir(const wchar_t *base_name, wchar_t *out_dir, size_t cap)
+{
+    wchar_t exe_dir[MAX_PATH * 2], proj_root[MAX_PATH * 2], safe[96];
+    size_t i, oi = 0;
+    int suf = 2;
+
+    get_exe_dir(exe_dir, MAX_PATH * 2);
+    _snwprintf(proj_root, MAX_PATH * 2 - 1, L"%ls\\projects", exe_dir);
+    proj_root[MAX_PATH * 2 - 1] = L'\0';
+    CreateDirectoryW(proj_root, NULL);
+
+    for (i = 0; base_name && base_name[i] && oi < 80; i++) {
+        wchar_t ch = base_name[i];
+        if (wcschr(L"\\/:*?\"<>|", ch)) ch = L'_';
+        safe[oi++] = ch;
+    }
+    while (oi > 0 && (safe[oi - 1] == L' ' || safe[oi - 1] == L'.')) oi--;
+    safe[oi] = L'\0';
+    if (!safe[0]) wcscpy(safe, L"imported");
+
+    _snwprintf(out_dir, cap - 1, L"%ls\\%ls", proj_root, safe);
+    out_dir[cap - 1] = L'\0';
+    while (GetFileAttributesW(out_dir) != INVALID_FILE_ATTRIBUTES && suf < 100) {
+        _snwprintf(out_dir, cap - 1, L"%ls\\%ls_%d", proj_root, safe, suf++);
+        out_dir[cap - 1] = L'\0';
+    }
+    CreateDirectoryW(out_dir, NULL);
+}
+
 static void do_import_obsidian_vault(const wchar_t *preset_dir)
 {
     wchar_t dir[MAX_PATH * 2];
-    int pages = 0, assets = 0;
+    wchar_t vault_name[96];
+    const wchar_t *bn, *bn2;
+    int ans, total_pages = 0, total_assets = 0, proj_created = 0;
+    wchar_t first_proj_dir[MAX_PATH * 2] = L"";
 
     if (preset_dir && preset_dir[0]) {
         wcsncpy(dir, preset_dir, MAX_PATH * 2 - 1);
@@ -6325,16 +6357,133 @@ static void do_import_obsidian_vault(const wchar_t *preset_dir)
         }
         CoTaskMemFree(pidl);
     }
+    normalize_dir_path(dir, dir, MAX_PATH * 2);
+
+    bn = wcsrchr(dir, L'\\');
+    bn2 = wcsrchr(dir, L'/');
+    if (bn2 && (!bn || bn2 > bn)) bn = bn2;
+    wcsncpy(vault_name, bn ? (bn + 1) : dir, 95);
+    vault_name[95] = L'\0';
+    if (!vault_name[0]) wcscpy(vault_name, L"Obsidian");
+
+    ans = MessageBoxW(g_app.hwnd,
+        L"Obsidian Vault \u306E\u53D6\u308A\u8FBC\u307F\u65B9\u6CD5\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044:\n\n"
+        L"\u30FB\u306F\u3044: \u30C8\u30C3\u30D7\u30D5\u30A9\u30EB\u30C0\u3054\u3068\u306B\u72EC\u7ACB\u3057\u305F\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u4F5C\u6210\n"
+        L"  (Vault \u76F4\u4E0B\u306E\u30E1\u30E2\u306F Vault \u540D\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3001\u3055\u3089\u306B\u6DF1\u3044\u968E\u5C64\u306F\u30C4\u30EA\u30FC\u3067\u518D\u73FE)\n"
+        L"\u30FB\u3044\u3044\u3048: 1\u3064\u306E\u65B0\u898F\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u306B\u307E\u3068\u3081\u3066\u53D6\u308A\u8FBC\u3080\n"
+        L"  (\u5168\u30B5\u30D6\u30D5\u30A9\u30EB\u30C0\u3092\u5DE6\u30C4\u30EA\u30FC\u3067\u518D\u73FE\u30FB\u30D5\u30A9\u30EB\u30C0\u9593\u30EA\u30F3\u30AF\u30822\u30DB\u30C3\u30D7\u63A5\u7D9A)\n"
+        L"\u30FB\u30AD\u30E3\u30F3\u30BB\u30EB: \u4E2D\u6B62",
+        L"Obsidian Vault \u30A4\u30F3\u30DD\u30FC\u30C8", MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (ans == IDCANCEL) return;
 
     flush_current_page();
     SetCursor(LoadCursorW(NULL, IDC_WAIT));
-    if (cs_store_import_obsidian_vault(&g_app.store, dir, &pages, &assets)) {
+
+    if (ans == IDYES) {
+        /* Split by top-level subfolders into independent projects */
+        wchar_t pat[MAX_PATH * 2];
+        WIN32_FIND_DATAW fd;
+        HANDLE hf;
+
+        /* 1. Root-level .md files -> projects/<vault_name>/ */
+        {
+            wchar_t pdir[MAX_PATH * 2];
+            CsStore tmp;
+            int p = 0, a = 0;
+            make_unique_import_project_dir(vault_name, pdir, MAX_PATH * 2);
+            cs_store_init(&tmp, pdir);
+            tmp.default_ext = CS_EXT_MD;
+            if (cs_store_import_obsidian_vault_ex(&tmp, dir, dir, 1, &p, &a) && p > 0) {
+                DbCache tdb;
+                memset(&tdb, 0, sizeof(tdb));
+                if (db_cache_open(&tdb, pdir)) {
+                    db_cache_sync_store(&tdb, &tmp);
+                    db_cache_close(&tdb);
+                }
+                add_project_entry(pdir);
+                if (!first_proj_dir[0]) wcscpy(first_proj_dir, pdir);
+                total_pages += p;
+                total_assets += a;
+                proj_created++;
+            } else {
+                RemoveDirectoryW(pdir);
+            }
+            cs_store_free(&tmp);
+        }
+
+        /* 2. Each top-level subfolder -> projects/<subfolder>/ */
+        _snwprintf(pat, MAX_PATH * 2 - 1, L"%ls\\*", dir);
+        pat[MAX_PATH * 2 - 1] = L'\0';
+        hf = FindFirstFileW(pat, &fd);
+        if (hf != INVALID_HANDLE_VALUE) {
+            do {
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                    fd.cFileName[0] != L'.' &&
+                    _wcsicmp(fd.cFileName, L"_assets") != 0 &&
+                    _wcsicmp(fd.cFileName, L"image") != 0 &&
+                    _wcsicmp(fd.cFileName, L"assets") != 0) {
+                    wchar_t sub_src[MAX_PATH * 2], pdir[MAX_PATH * 2];
+                    CsStore tmp;
+                    int p = 0, a = 0;
+                    _snwprintf(sub_src, MAX_PATH * 2 - 1, L"%ls\\%ls", dir, fd.cFileName);
+                    sub_src[MAX_PATH * 2 - 1] = L'\0';
+                    make_unique_import_project_dir(fd.cFileName, pdir, MAX_PATH * 2);
+                    cs_store_init(&tmp, pdir);
+                    tmp.default_ext = CS_EXT_MD;
+                    if (cs_store_import_obsidian_vault_ex(&tmp, dir, sub_src, 0, &p, &a) && p > 0) {
+                        DbCache tdb;
+                        memset(&tdb, 0, sizeof(tdb));
+                        if (db_cache_open(&tdb, pdir)) {
+                            db_cache_sync_store(&tdb, &tmp);
+                            db_cache_close(&tdb);
+                        }
+                        add_project_entry(pdir);
+                        if (!first_proj_dir[0]) wcscpy(first_proj_dir, pdir);
+                        total_pages += p;
+                        total_assets += a;
+                        proj_created++;
+                    } else {
+                        RemoveDirectoryW(pdir);
+                    }
+                    cs_store_free(&tmp);
+                }
+            } while (FindNextFileW(hf, &fd));
+            FindClose(hf);
+        }
+    } else {
+        /* Single new project with '/' folder hierarchy preserved */
+        wchar_t pdir[MAX_PATH * 2];
+        CsStore tmp;
+        int p = 0, a = 0;
+        make_unique_import_project_dir(vault_name, pdir, MAX_PATH * 2);
+        cs_store_init(&tmp, pdir);
+        tmp.default_ext = CS_EXT_MD;
+        if (cs_store_import_obsidian_vault_ex(&tmp, dir, NULL, 0, &p, &a) && p > 0) {
+            DbCache tdb;
+            memset(&tdb, 0, sizeof(tdb));
+            if (db_cache_open(&tdb, pdir)) {
+                db_cache_sync_store(&tdb, &tmp);
+                db_cache_close(&tdb);
+            }
+            add_project_entry(pdir);
+            wcscpy(first_proj_dir, pdir);
+            total_pages = p;
+            total_assets = a;
+            proj_created = 1;
+        } else {
+            RemoveDirectoryW(pdir);
+        }
+        cs_store_free(&tmp);
+    }
+
+    if (total_pages > 0 && first_proj_dir[0]) {
         wchar_t msg[256];
-        db_cache_sync_store(&g_app.db, &g_app.store);
-        show_home();
+        save_ini();
+        refresh_project_combo();
+        switch_project(first_proj_dir);
         _snwprintf(msg, 255,
-                   L"Obsidian Vault \u304B\u3089 %d \u30DA\u30FC\u30B8\uFF08\u753B\u50CF %d \u4EF6\uFF09\u3092\u30A4\u30F3\u30DD\u30FC\u30C8\u3057\u307E\u3057\u305F\u3002",
-                   pages, assets);
+                   L"Obsidian Vault \u304B\u3089 %d \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u306B %d \u30DA\u30FC\u30B8\uFF08\u753B\u50CF %d \u4EF6\uFF09\u3092\u30A4\u30F3\u30DD\u30FC\u30C8\u3057\u307E\u3057\u305F\u3002",
+                   proj_created, total_pages, total_assets);
         msg[255] = L'\0';
         MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
     } else {

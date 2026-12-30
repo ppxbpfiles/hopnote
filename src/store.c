@@ -728,10 +728,22 @@ int cs_store_reload(CsStore *st)
 int cs_store_find(const CsStore *st, const wchar_t *title)
 {
     int i;
+    size_t tlen;
     if (!title || !title[0]) return -1;
     for (i = 0; i < st->count; i++) {
         if (_wcsicmp(st->pages[i].title, title) == 0)
             return i;
+    }
+    /* Fallback: match trailing "/<title>" for hierarchical titles (e.g. "Folder/Note") */
+    if (!wcschr(title, L'/')) {
+        tlen = wcslen(title);
+        for (i = 0; i < st->count; i++) {
+            const wchar_t *pt = st->pages[i].title;
+            size_t plen = wcslen(pt);
+            if (plen > tlen && pt[plen - tlen - 1] == L'/' &&
+                _wcsicmp(pt + plen - tlen, title) == 0)
+                return i;
+        }
     }
     return -1;
 }
@@ -2667,7 +2679,8 @@ static const wchar_t *obs_parse_frontmatter(const wchar_t *text, ObsWBuf *tags_b
     return text;
 }
 
-static int obs_import_single_md(CsStore *st, ObsScan *sc, const wchar_t *md_path, int *copied_assets)
+static int obs_import_single_md(CsStore *st, ObsScan *sc, const wchar_t *rel_root,
+                                const wchar_t *md_path, int *copied_assets)
 {
     HANDLE h;
     LARGE_INTEGER fsz;
@@ -2725,6 +2738,29 @@ static int obs_import_single_md(CsStore *st, ObsScan *sc, const wchar_t *md_path
         dot = wcsrchr(title, L'.');
         if (dot) *(wchar_t *)dot = L'\0';
         if (!title[0]) wcscpy(title, L"Untitled");
+
+        /* Prefix with relative subfolder path (using '/') so left tree preserves folder hierarchy */
+        if (rel_root && rel_root[0]) {
+            size_t rlen = wcslen(rel_root);
+            while (rlen > 0 && (rel_root[rlen - 1] == L'\\' || rel_root[rlen - 1] == L'/')) rlen--;
+            if (rlen > 0 && _wcsnicmp(md_dir, rel_root, rlen) == 0 &&
+                (md_dir[rlen] == L'\\' || md_dir[rlen] == L'/')) {
+                const wchar_t *sub = md_dir + rlen + 1;
+                if (sub[0]) {
+                    wchar_t htitle[CS_MAX_TITLE];
+                    size_t oi = 0, si;
+                    for (si = 0; sub[si] && oi + 2 < CS_MAX_TITLE; si++)
+                        htitle[oi++] = (sub[si] == L'\\') ? L'/' : sub[si];
+                    if (oi > 0 && htitle[oi - 1] != L'/' && oi + 2 < CS_MAX_TITLE)
+                        htitle[oi++] = L'/';
+                    for (si = 0; title[si] && oi + 1 < CS_MAX_TITLE; si++)
+                        htitle[oi++] = title[si];
+                    htitle[oi] = L'\0';
+                    wcsncpy(title, htitle, CS_MAX_TITLE - 1);
+                    title[CS_MAX_TITLE - 1] = L'\0';
+                }
+            }
+        }
     }
 
     body_start = obs_parse_frontmatter(wnorm, &tags);
@@ -2871,11 +2907,14 @@ static int obs_import_single_md(CsStore *st, ObsScan *sc, const wchar_t *md_path
     return (idx >= 0) ? 1 : 0;
 }
 
-int cs_store_import_obsidian_vault(CsStore *st, const wchar_t *vault_dir, int *imported_pages, int *imported_assets)
+int cs_store_import_obsidian_vault_ex(CsStore *st, const wchar_t *vault_dir, const wchar_t *sub_dir,
+                                      int top_files_only, int *imported_pages, int *imported_assets)
 {
     ObsScan sc;
     DWORD attr;
     int i, pages = 0, assets = 0;
+    const wchar_t *target_root = (sub_dir && sub_dir[0]) ? sub_dir : vault_dir;
+    size_t trlen;
 
     if (imported_pages) *imported_pages = 0;
     if (imported_assets) *imported_assets = 0;
@@ -2885,20 +2924,38 @@ int cs_store_import_obsidian_vault(CsStore *st, const wchar_t *vault_dir, int *i
     if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY))
         return 0;
 
+    trlen = wcslen(target_root);
+    while (trlen > 0 && (target_root[trlen - 1] == L'\\' || target_root[trlen - 1] == L'/')) trlen--;
+
     memset(&sc, 0, sizeof(sc));
     obs_scan_dir(vault_dir, L"", &sc, 0);
 
     for (i = 0; i < sc.md_cnt; i++) {
-        if (obs_import_single_md(st, &sc, sc.md_files[i], &assets))
+        const wchar_t *mp = sc.md_files[i];
+        if (!mp) continue;
+        if (_wcsnicmp(mp, target_root, trlen) != 0 || (mp[trlen] != L'\\' && mp[trlen] != L'/'))
+            continue;
+        if (top_files_only) {
+            const wchar_t *rest = mp + trlen + 1;
+            if (wcschr(rest, L'\\') != NULL || wcschr(rest, L'/') != NULL)
+                continue;
+        }
+        if (obs_import_single_md(st, &sc, target_root, mp, &assets))
             pages++;
     }
 
     obs_scan_free(&sc);
-    cs_store_rebuild_backlinks(st);
+    if (pages > 0)
+        cs_store_rebuild_backlinks(st);
 
     if (imported_pages) *imported_pages = pages;
     if (imported_assets) *imported_assets = assets;
     return (pages > 0) ? 1 : 0;
+}
+
+int cs_store_import_obsidian_vault(CsStore *st, const wchar_t *vault_dir, int *imported_pages, int *imported_assets)
+{
+    return cs_store_import_obsidian_vault_ex(st, vault_dir, NULL, 0, imported_pages, imported_assets);
 }
 
 static void write_base64(FILE *fp, const uint8_t *data, size_t len)

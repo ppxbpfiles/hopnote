@@ -165,6 +165,8 @@ int  cs_store_import_text_file(CsStore *st, const wchar_t *file_path);
 
 /* Recursively import an Obsidian Vault folder (.md notes + embedded images + frontmatter tags) */
 int  cs_store_import_obsidian_vault(CsStore *st, const wchar_t *vault_dir, int *imported_pages, int *imported_assets);
+int  cs_store_import_obsidian_vault_ex(CsStore *st, const wchar_t *vault_dir, const wchar_t *sub_dir,
+                                       int top_files_only, int *imported_pages, int *imported_assets);
 
 /* Export self-contained single-file HTML (offline view + mobile edit + JSON export for PC re-import) */
 int  cs_store_export_html(const CsStore *st, const wchar_t *html_path);
