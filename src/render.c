@@ -1373,21 +1373,24 @@ static void draw_inline_runs(
                     continue;
                 }
 
-                /* External URL or Internal [Link] */
+                /* External URL, Local File Path, or Internal [Link] */
                 {
                     int is_url = (_wcsnicmp(inner, L"http://", 7) == 0 || _wcsnicmp(inner, L"https://", 8) == 0);
-                    int exists = is_url ? 1 : (cs_store_find(st, inner) >= 0);
+                    int is_fpath = ((iswalpha(inner[0]) && inner[1] == L':' && (inner[2] == L'\\' || inner[2] == L'/')) ||
+                                    (inner[0] == L'\\' && inner[1] == L'\\') ||
+                                    _wcsnicmp(inner, L"file://", 7) == 0);
+                    int exists = (is_url || is_fpath) ? 1 : (cs_store_find(st, inner) >= 0);
                     SIZE sz = { 0, 0 };
                     RECT lr;
 
-                    SelectObject(hdc, rc->f_body);
+                    SelectObject(hdc, is_fpath ? rc->f_under : rc->f_body);
                     SetTextColor(hdc, exists ? th->link : th->link_missing);
                     GetTextExtentPoint32W(hdc, inner, (int)wcslen(inner), &sz);
                     if (x > x0 && x + sz.cx > max_x) { *py += line_h; x = x0; }
                     SetRect(&lr, x, *py, x + sz.cx, *py + line_h);
                     if (lr.bottom >= area->top && lr.top <= area->bottom) {
                         TextOutW(hdc, x, *py, inner, (int)wcslen(inner));
-                        hit_add(hits, &lr, is_url ? 2 : 1, -1, inner);
+                        hit_add(hits, &lr, is_fpath ? 4 : (is_url ? 2 : 1), -1, inner);
                     }
                     x += sz.cx;
                     p = close + 1;

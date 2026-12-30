@@ -5402,12 +5402,72 @@ static void open_page_by_index(int idx, int push_hist)
     InvalidateRect(g_app.hwnd, NULL, FALSE);
 }
 
+static int is_local_file_path_str(const wchar_t *s)
+{
+    if (!s || !s[0]) return 0;
+    if (iswalpha(s[0]) && s[1] == L':' && (s[2] == L'\\' || s[2] == L'/')) return 1;
+    if (s[0] == L'\\' && s[1] == L'\\') return 1;
+    if (_wcsnicmp(s, L"file://", 7) == 0) return 1;
+    return 0;
+}
+
+static void launch_local_file_path(const wchar_t *raw)
+{
+    wchar_t path[MAX_PATH * 2];
+    const wchar_t *s = raw;
+    size_t i;
+    if (!s || !s[0]) return;
+    if (_wcsnicmp(s, L"file:///", 8) == 0) s += 8;
+    else if (_wcsnicmp(s, L"file://", 7) == 0) s += 7;
+    wcsncpy(path, s, MAX_PATH * 2 - 1);
+    path[MAX_PATH * 2 - 1] = L'\0';
+    for (i = 0; path[i]; i++) {
+        if (path[i] == L'/') path[i] = L'\\';
+    }
+    ShellExecuteW(g_app.hwnd, L"open", path, NULL, NULL, SW_SHOWNORMAL);
+}
+
+static void insert_file_path_link(const wchar_t *fpath)
+{
+    wchar_t tok[MAX_PATH * 2 + 16];
+    if (!fpath || !fpath[0] || g_app.on_home || g_app.cur_page < 0 || g_app.cur_page >= g_app.store.count)
+        return;
+    _snwprintf(tok, MAX_PATH * 2 + 15, L"\r\n[%ls]\r\n", fpath);
+    tok[MAX_PATH * 2 + 15] = L'\0';
+
+    if (g_app.view_mode != VIEW_READ && g_app.h_editor) {
+        SendMessageW(g_app.h_editor, EM_REPLACESEL, TRUE, (LPARAM)tok);
+        g_app.dirty = 1;
+        flush_current_page();
+    } else {
+        const wchar_t *old_b = g_app.store.pages[g_app.cur_page].body ? g_app.store.pages[g_app.cur_page].body : L"";
+        size_t olen = wcslen(old_b);
+        size_t tlen = wcslen(tok);
+        wchar_t *nb = (wchar_t *)malloc((olen + tlen + 4) * sizeof(wchar_t));
+        if (nb) {
+            wchar_t *old_copy = _wcsdup(old_b);
+            memcpy(nb, old_b, olen * sizeof(wchar_t));
+            memcpy(nb + olen, tok, (tlen + 1) * sizeof(wchar_t));
+            cs_store_save_page(&g_app.store, g_app.cur_page, nb);
+            if (!g_app.store.is_vault)
+                db_cache_record_save(&g_app.db, &g_app.store.pages[g_app.cur_page], old_copy);
+            free(old_copy);
+            free(nb);
+            open_page_by_index(g_app.cur_page, 0);
+        }
+    }
+}
+
 static void open_page_by_title(const wchar_t *title, int push_hist)
 {
     int idx;
     if (!title || !title[0]) return;
     if (_wcsnicmp(title, L"http://", 7) == 0 || _wcsnicmp(title, L"https://", 8) == 0) {
         ShellExecuteW(g_app.hwnd, L"open", title, NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+    if (is_local_file_path_str(title)) {
+        launch_local_file_path(title);
         return;
     }
     if (wcsncmp(title, L">>>", 3) == 0) {
@@ -6363,6 +6423,23 @@ static LRESULT CALLBACK editor_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             return 0;
         }
         break;
+
+    case WM_LBUTTONDBLCLK: {
+        LRESULT r = CallWindowProcW(g_app.orig_editor_proc, hwnd, msg, wParam, lParam);
+        wchar_t *txt = get_editor_text_alloc();
+        if (txt) {
+            DWORD s = 0, e = 0;
+            wchar_t link[MAX_PATH * 2];
+            SendMessageW(hwnd, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
+            if (cs_extract_link_at(txt, (size_t)s, link, MAX_PATH * 2) && is_local_file_path_str(link)) {
+                launch_local_file_path(link);
+                free(txt);
+                return 0;
+            }
+            free(txt);
+        }
+        return r;
+    }
 
     case WM_LBUTTONUP:
         if (GetKeyState(VK_CONTROL) & 0x8000) {
@@ -8595,6 +8672,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 open_image_in_external_viewer(g_app.prev_hits.items[hi].target);
                 return 0;
             }
+            if (hi >= 0 && g_app.prev_hits.items[hi].kind == 4) {
+                launch_local_file_path(g_app.prev_hits.items[hi].target);
+                return 0;
+            }
+            if (hi >= 0 && g_app.prev_hits.items[hi].kind == 2) {
+                ShellExecuteW(hwnd, L"open", g_app.prev_hits.items[hi].target, NULL, NULL, SW_SHOWNORMAL);
+                return 0;
+            }
             if (g_app.view_mode == VIEW_READ) {
                 g_app.view_mode = VIEW_EDIT;
                 layout_controls();
@@ -8656,6 +8741,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 const CsHitItem *it = &g_app.prev_hits.items[hi];
                 if (it->kind == 3)
                     open_image_in_external_viewer(it->target);
+                else if (it->kind == 4)
+                    launch_local_file_path(it->target);
                 else
                     open_page_by_title(it->target, 1);
             }
@@ -8825,7 +8912,17 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             if (DragQueryFileW(hd, i, fpath, MAX_PATH * 2) > 0) {
                 DWORD attr = GetFileAttributesW(fpath);
                 const wchar_t *ext = wcsrchr(fpath, L'.');
-                if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                int force_path = ((GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU)) & 0x8000) ? 1 : 0;
+                if (!g_app.on_home && g_app.cur_page >= 0) {
+                    if (!force_path && (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) &&
+                        is_supported_img_ext(fpath)) {
+                        wchar_t rel[MAX_PATH];
+                        if (cs_store_copy_asset_file(&g_app.store, current_page_doc_name(), fpath, rel, MAX_PATH))
+                            insert_image_token_and_show(rel);
+                    } else {
+                        insert_file_path_link(fpath);
+                    }
+                } else if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
                     do_import_obsidian_vault(fpath);
                 } else if (ext && _wcsicmp(ext, L".json") == 0) {
                     int cnt = 0;
@@ -8857,16 +8954,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     flush_current_page();
                     idx = cs_store_import_text_file(&g_app.store, fpath);
                     if (idx >= 0) open_page_by_index(idx, 1);
-                } else if (!g_app.on_home && is_supported_img_ext(fpath)) {
-                    wchar_t rel[MAX_PATH];
-                    if (cs_store_copy_asset_file(&g_app.store, current_page_doc_name(), fpath, rel, MAX_PATH))
-                        insert_image_token_and_show(rel);
-                } else if (!g_app.on_home) {
-                    wchar_t dst[MAX_PATH * 2];
-                    if (cs_store_copy_attachment(&g_app.store, current_page_doc_name(), fpath, dst, MAX_PATH * 2)) {
-                        layout_controls();
-                        InvalidateRect(hwnd, NULL, FALSE);
-                    }
                 }
             }
         }
