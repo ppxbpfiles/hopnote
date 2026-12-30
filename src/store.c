@@ -3959,3 +3959,214 @@ int cs_store_import_vant_csv(CsStore *st, const wchar_t *csv_path, int *imported
     if (imported_count) *imported_count = cnt;
     return (cnt > 0) ? 1 : 0;
 }
+
+/* -------------------------------------------------------------------------
+ * Reassign page created/updated timestamps from dates found in title/body
+ * ------------------------------------------------------------------------- */
+static void apply_file_times_both(const wchar_t *path, int64_t unix_ts)
+{
+    HANDLE h;
+    ULARGE_INTEGER uli;
+    FILETIME ft;
+    if (!path || !path[0] || unix_ts <= 0) return;
+    uli.QuadPart = ((uint64_t)unix_ts * 10000000ULL) + 116444736000000000ULL;
+    ft.dwLowDateTime = uli.LowPart;
+    ft.dwHighDateTime = uli.HighPart;
+    h = CreateFileW(path, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        SetFileTime(h, &ft, NULL, &ft);
+        CloseHandle(h);
+    }
+}
+
+static int parse_date_token_at(const wchar_t *s, int64_t *out_ts)
+{
+    int y = 0, m = 0, d = 0, hh = 12, mm = 0, ss = 0;
+    const wchar_t *p = s;
+    struct tm t;
+    time_t tv;
+
+    if (!s || !iswdigit(s[0]) || !iswdigit(s[1]) || !iswdigit(s[2]) || !iswdigit(s[3]))
+        return 0;
+    y = (s[0] - L'0') * 1000 + (s[1] - L'0') * 100 + (s[2] - L'0') * 10 + (s[3] - L'0');
+    if (y < 1970 || y > 2199) return 0;
+    p = s + 4;
+
+    if (*p == L'-' || *p == L'/' || *p == L'.') {
+        wchar_t sep = *p++;
+        if (!iswdigit(*p)) return 0;
+        m = *p++ - L'0';
+        if (iswdigit(*p)) m = m * 10 + (*p++ - L'0');
+        if (*p != sep) return 0;
+        p++;
+        if (!iswdigit(*p)) return 0;
+        d = *p++ - L'0';
+        if (iswdigit(*p)) d = d * 10 + (*p++ - L'0');
+        if (iswdigit(*p)) return 0;
+    } else if (*p == L'\u5E74') { /* 年 */
+        p++;
+        while (*p == L' ') p++;
+        if (!iswdigit(*p)) return 0;
+        m = *p++ - L'0';
+        if (iswdigit(*p)) m = m * 10 + (*p++ - L'0');
+        while (*p == L' ') p++;
+        if (*p != L'\u6708') return 0; /* 月 */
+        p++;
+        while (*p == L' ') p++;
+        if (!iswdigit(*p)) return 0;
+        d = *p++ - L'0';
+        if (iswdigit(*p)) d = d * 10 + (*p++ - L'0');
+        while (*p == L' ') p++;
+        if (*p != L'\u65E5') return 0; /* 日 */
+        p++;
+    } else {
+        return 0;
+    }
+
+    if (m < 1 || m > 12 || d < 1 || d > 31) return 0;
+
+    /* Optional time HH:MM[:SS] */
+    {
+        const wchar_t *tp = p;
+        if (*tp == L'T' || *tp == L't' || *tp == L' ' || *tp == L'\t') {
+            while (*tp == L' ' || *tp == L'\t' || *tp == L'T' || *tp == L't') tp++;
+            if (iswdigit(tp[0])) {
+                int th = *tp++ - L'0';
+                if (iswdigit(*tp)) th = th * 10 + (*tp++ - L'0');
+                if (*tp == L':' && iswdigit(tp[1])) {
+                    int tm_m;
+                    tp++;
+                    tm_m = *tp++ - L'0';
+                    if (iswdigit(*tp)) tm_m = tm_m * 10 + (*tp++ - L'0');
+                    if (th >= 0 && th <= 23 && tm_m >= 0 && tm_m <= 59) {
+                        hh = th; mm = tm_m;
+                        if (*tp == L':' && iswdigit(tp[1])) {
+                            int ts_s;
+                            tp++;
+                            ts_s = *tp++ - L'0';
+                            if (iswdigit(*tp)) ts_s = ts_s * 10 + (*tp++ - L'0');
+                            if (ts_s >= 0 && ts_s <= 59) ss = ts_s;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    memset(&t, 0, sizeof(t));
+    t.tm_year = y - 1900;
+    t.tm_mon  = m - 1;
+    t.tm_mday = d;
+    t.tm_hour = hh;
+    t.tm_min  = mm;
+    t.tm_sec  = ss;
+    t.tm_isdst = -1;
+    tv = mktime(&t);
+    if (tv == (time_t)-1 || tv <= 0) return 0;
+    if (out_ts) *out_ts = (int64_t)tv;
+    return 1;
+}
+
+static int find_first_date_in_range(const wchar_t *s, const wchar_t *end, int64_t *out_ts)
+{
+    const wchar_t *p = s;
+    if (!s || !end || s >= end) return 0;
+    while (p < end) {
+        if (iswdigit(*p) && (p == s || !iswdigit(p[-1]))) {
+            if (parse_date_token_at(p, out_ts)) return 1;
+        }
+        p++;
+    }
+    return 0;
+}
+
+static int extract_page_body_date(const CsPage *pg, int64_t *out_ts)
+{
+    const wchar_t *body;
+    const wchar_t *p;
+    if (!pg) return 0;
+    body = pg->body ? pg->body : L"";
+
+    /* 1. Check labeled date lines (YAML frontmatter or top metadata lines) */
+    p = body;
+    {
+        int line_no = 0;
+        while (*p && line_no < 25) {
+            const wchar_t *eol = p;
+            const wchar_t *t = p;
+            while (*eol && *eol != L'\r' && *eol != L'\n') eol++;
+            while (t < eol && (*t == L' ' || *t == L'\t')) t++;
+            if ((eol - t >= 5 && _wcsnicmp(t, L"date:", 5) == 0) ||
+                (eol - t >= 8 && _wcsnicmp(t, L"created:", 8) == 0) ||
+                (eol - t >= 11 && _wcsnicmp(t, L"created_at:", 11) == 0) ||
+                (eol - t >= 8 && _wcsnicmp(t, L"updated:", 8) == 0) ||
+                (eol - t >= 3 && wcsncmp(t, L"\u65E5\u4ED8:", 3) == 0) ||
+                (eol - t >= 3 && wcsncmp(t, L"\u65E5\u4ED8\uFF1A", 3) == 0) ||
+                (eol - t >= 4 && wcsncmp(t, L"\u4F5C\u6210\u65E5:", 4) == 0) ||
+                (eol - t >= 4 && wcsncmp(t, L"\u4F5C\u6210\u65E5\uFF1A", 4) == 0)) {
+                if (find_first_date_in_range(t, eol, out_ts))
+                    return 1;
+            }
+            p = eol;
+            if (*p == L'\r') p++;
+            if (*p == L'\n') p++;
+            line_no++;
+        }
+    }
+
+    /* 2. Check title */
+    if (pg->title[0] && find_first_date_in_range(pg->title, pg->title + wcslen(pg->title), out_ts))
+        return 1;
+
+    /* 3. Scan body lines (skip URLs) */
+    p = body;
+    while (*p) {
+        const wchar_t *eol = p;
+        const wchar_t *q = p;
+        while (*eol && *eol != L'\r' && *eol != L'\n') eol++;
+        while (q < eol) {
+            if ((eol - q >= 7 && _wcsnicmp(q, L"http://", 7) == 0) ||
+                (eol - q >= 8 && _wcsnicmp(q, L"https://", 8) == 0)) {
+                while (q < eol && !iswspace(*q) && *q != L']' && *q != L')') q++;
+                continue;
+            }
+            if (iswdigit(*q) && (q == p || !iswdigit(q[-1]))) {
+                if (parse_date_token_at(q, out_ts)) return 1;
+            }
+            q++;
+        }
+        p = eol;
+        if (*p == L'\r') p++;
+        if (*p == L'\n') p++;
+    }
+    return 0;
+}
+
+int cs_store_reassign_dates_from_body(CsStore *st, int *updated_count)
+{
+    int i, cnt = 0;
+    if (updated_count) *updated_count = 0;
+    if (!st) return 0;
+
+    for (i = 0; i < st->count; i++) {
+        int64_t ts = 0;
+        if (extract_page_body_date(&st->pages[i], &ts) && ts > 0) {
+            st->pages[i].created = ts;
+            st->pages[i].updated = ts;
+            if (!st->is_vault && st->pages[i].filename[0]) {
+                wchar_t fpath[MAX_PATH * 2];
+                _snwprintf(fpath, MAX_PATH * 2 - 1, L"%ls\\%ls", st->notes_dir, st->pages[i].filename);
+                fpath[MAX_PATH * 2 - 1] = L'\0';
+                apply_file_times_both(fpath, ts);
+            }
+            cnt++;
+        }
+    }
+
+    if (cnt > 0 && st->is_vault) {
+        hn_vault_save(st);
+    }
+    if (updated_count) *updated_count = cnt;
+    return 1;
+}

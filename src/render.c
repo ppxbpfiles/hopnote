@@ -2360,8 +2360,9 @@ int cs_render_month_calendar(
         RECT b_prev  = { area->left + 12, area->top + 7, area->left + 78, area->top + 33 };
         RECT b_today = { area->left + 84, area->top + 7, area->left + 136, area->top + 33 };
         RECT b_next  = { area->left + 142, area->top + 7, area->left + 208, area->top + 33 };
-        RECT b_mode  = { area->right - 122, area->top + 7, area->right - 12, area->top + 33 };
-        RECT tr      = { area->left + 216, area->top, area->right - 216, area->top + hdr_h };
+        RECT b_mode  = { area->right - 116, area->top + 7, area->right - 12, area->top + 33 };
+        RECT b_date  = { area->right - 216, area->top + 7, area->right - 122, area->top + 33 };
+        RECT tr      = { area->left + 216, area->top, area->right - 224, area->top + hdr_h };
         wchar_t mtitle[64];
 
         FillRect(hdc, &hr, hdr_br);
@@ -2374,12 +2375,16 @@ int cs_render_month_calendar(
         RoundRect(hdc, b_prev.left, b_prev.top, b_prev.right, b_prev.bottom, 6, 6);
         RoundRect(hdc, b_today.left, b_today.top, b_today.right, b_today.bottom, 6, 6);
         RoundRect(hdc, b_next.left, b_next.top, b_next.right, b_next.bottom, 6, 6);
+        if (aw >= 520)
+            RoundRect(hdc, b_date.left, b_date.top, b_date.right, b_date.bottom, 6, 6);
 
         of = SelectObject(hdc, rc->f_small);
         SetTextColor(hdc, th->text);
         DrawTextW(hdc, L"\u25C0 \u524D\u6708", -1, &b_prev, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         DrawTextW(hdc, L"\u4ECA\u65E5", -1, &b_today, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         DrawTextW(hdc, L"\u7FCC\u6708 \u25B6", -1, &b_next, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (aw >= 520)
+            DrawTextW(hdc, L"\u65E5\u4ED8\u518D\u5272\u5F53", -1, &b_date, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
         /* Schedule-only / All toggle button on right */
         {
@@ -2401,6 +2406,8 @@ int cs_render_month_calendar(
         hit_add(hits, &b_today, 10,  0, L"");
         hit_add(hits, &b_next,  10,  1, L"");
         hit_add(hits, &b_mode,  10,  2, L"");
+        if (aw >= 520)
+            hit_add(hits, &b_date, 10, 3, L"");
 
         _snwprintf(mtitle, 63, L"%d\u5E74 %d\u6708", year, month);
         mtitle[63] = L'\0';

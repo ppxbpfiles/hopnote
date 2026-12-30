@@ -186,6 +186,7 @@ enum {
     IDM_CAL_ADD_DEAD       = 2464,
     IDM_CAL_ADD_TODO       = 2465,
     IDM_CAL_TOGGLE_DONE    = 2466,
+    IDM_PROJ_REASSIGN_DATES = 2467,
     IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
@@ -6733,6 +6734,34 @@ static void do_import_textpack_dialog(void)
         do_import_textpack_path(path);
 }
 
+static void do_reassign_dates_from_body(int ask_confirm)
+{
+    int upd = 0;
+    wchar_t msg[256];
+    if (ask_confirm) {
+        if (MessageBoxW(g_app.hwnd,
+                L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u5185\u306E\u5168\u30E1\u30E2\u306B\u3064\u3044\u3066\u3001\u30BF\u30A4\u30C8\u30EB\u307E\u305F\u306F\u672C\u6587\u306B\u542B\u307E\u308C\u308B\u65E5\u4ED8\n"
+                L"(YYYY-MM-DD / YYYY/MM/DD / YYYY\u5E74M\u6708D\u65E5 / frontmatter \u306E date: \u7B49)\n"
+                L"\u304B\u3089\u4F5C\u6210\u65E5\u6642\u30FB\u66F4\u65B0\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066\u3057\u76F4\u3057\u307E\u3059\u304B\uFF1F\n\n"
+                L"\u203B\u65E5\u4ED8\u304C\u898B\u3064\u304B\u3089\u306A\u3044\u30E1\u30E2\u306E\u65E5\u6642\u306F\u5909\u66F4\u3055\u308C\u307E\u305B\u3093\u3002",
+                APP_TITLE, MB_YESNO | MB_ICONQUESTION) != IDYES)
+            return;
+    }
+    flush_current_page();
+    SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    cs_store_reassign_dates_from_body(&g_app.store, &upd);
+    if (!g_app.store.is_vault)
+        db_cache_sync_store(&g_app.db, &g_app.store);
+    refresh_query();
+    refresh_tree();
+    InvalidateRect(g_app.hwnd, NULL, FALSE);
+    SetCursor(LoadCursorW(NULL, IDC_ARROW));
+    _snwprintf(msg, 255, L"%d / %d \u4EF6\u306E\u30E1\u30E2\u306E\u65E5\u6642\u3092\u672C\u6587\u306E\u65E5\u4ED8\u306B\u5272\u308A\u5F53\u3066\u307E\u3057\u305F\u3002",
+               upd, g_app.store.count);
+    msg[255] = L'\0';
+    MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+}
+
 static void do_import_csv(void)
 {
     OPENFILENAMEW ofn;
@@ -6753,6 +6782,11 @@ static void do_import_csv(void)
             _snwprintf(msg, 127, L"CSV \u304B\u3089 %d \u30DA\u30FC\u30B8\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002", cnt);
             msg[127] = L'\0';
             MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+            if (MessageBoxW(g_app.hwnd,
+                    L"\u672C\u6587\u306B\u3042\u308B\u65E5\u4ED8\u304B\u3089\u30E1\u30E2\u306E\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066\u3057\u76F4\u3057\u307E\u3059\u304B\uFF1F\n(\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A\u306B\u5143\u306E\u65E5\u4ED8\u304C\u53CD\u6620\u3055\u308C\u307E\u3059)",
+                    APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                do_reassign_dates_from_body(0);
+            }
             refresh_tree();
             show_home();
         } else {
@@ -6786,6 +6820,11 @@ static void do_import_json(void)
             _snwprintf(msg, 127, L"%d \u30DA\u30FC\u30B8\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002", cnt);
             msg[127] = L'\0';
             MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+            if (MessageBoxW(g_app.hwnd,
+                    L"\u672C\u6587\u306B\u3042\u308B\u65E5\u4ED8\u304B\u3089\u30E1\u30E2\u306E\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066\u3057\u76F4\u3057\u307E\u3059\u304B\uFF1F\n(\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A\u306B\u5143\u306E\u65E5\u4ED8\u304C\u53CD\u6620\u3055\u308C\u307E\u3059)",
+                    APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                do_reassign_dates_from_body(0);
+            }
             show_home();
         } else {
             MessageBoxW(g_app.hwnd, L"JSON \u306E\u8AAD\u307F\u8FBC\u307F\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONWARNING);
@@ -6973,6 +7012,7 @@ static void do_import_obsidian_vault(const wchar_t *preset_dir)
             tmp.default_ext = CS_EXT_MD;
             if (cs_store_import_obsidian_vault_ex(&tmp, dir, dir, 1, &p, &a) && p > 0) {
                 DbCache tdb;
+                cs_store_reassign_dates_from_body(&tmp, NULL);
                 memset(&tdb, 0, sizeof(tdb));
                 if (db_cache_open(&tdb, pdir)) {
                     db_cache_sync_store(&tdb, &tmp);
@@ -7010,6 +7050,7 @@ static void do_import_obsidian_vault(const wchar_t *preset_dir)
                     tmp.default_ext = CS_EXT_MD;
                     if (cs_store_import_obsidian_vault_ex(&tmp, dir, sub_src, 0, &p, &a) && p > 0) {
                         DbCache tdb;
+                        cs_store_reassign_dates_from_body(&tmp, NULL);
                         memset(&tdb, 0, sizeof(tdb));
                         if (db_cache_open(&tdb, pdir)) {
                             db_cache_sync_store(&tdb, &tmp);
@@ -7038,6 +7079,7 @@ static void do_import_obsidian_vault(const wchar_t *preset_dir)
         tmp.default_ext = CS_EXT_MD;
         if (cs_store_import_obsidian_vault_ex(&tmp, dir, NULL, 0, &p, &a) && p > 0) {
             DbCache tdb;
+            cs_store_reassign_dates_from_body(&tmp, NULL);
             memset(&tdb, 0, sizeof(tdb));
             if (db_cache_open(&tdb, pdir)) {
                 db_cache_sync_store(&tdb, &tmp);
@@ -7240,6 +7282,7 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hProj, MF_STRING, IDM_DB_BACKUP,      L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u30D5\u30A1\u30A4\u30EB\u3092\u4FDD\u5B58(&B)...");
     AppendMenuW(hProj, MF_STRING, IDM_EMPTY_TRASH,    L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...");
     AppendMenuW(hProj, MF_STRING, IDM_DB_COMPACT,     L"DB \u3092\u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316 (\u30B4\u30DF\u7BB1\u5B8C\u5168\u6D88\u53BB)(&C)...");
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_REASSIGN_DATES, L"\u672C\u6587\u306E\u65E5\u4ED8\u304B\u3089\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066(&D)...");
     AppendMenuW(hProj, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hProj, MF_STRING, IDM_OPEN_FOLDER, L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)");
 
@@ -7938,6 +7981,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_PROJ_REMOVE:
             do_remove_current_project();
             break;
+        case IDM_PROJ_REASSIGN_DATES:
+            do_reassign_dates_from_body(1);
+            break;
         case IDM_DB_RESTORE_REV:
             do_db_restore_revision();
             break;
@@ -8376,6 +8422,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         g_app.cal_schedule_only = !g_app.cal_schedule_only;
                         save_ini();
                         InvalidateRect(hwnd, &g_app.rc_grid, FALSE);
+                    } else if (it->page_idx == 3) {
+                        do_reassign_dates_from_body(1);
                     } else {
                         calendar_shift_month(it->page_idx);
                     }

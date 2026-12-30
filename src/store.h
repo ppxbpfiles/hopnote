@@ -177,4 +177,7 @@ int  cs_extract_link_at(const wchar_t *text, size_t pos, wchar_t *out_link, size
 /* Decode text bytes (UTF-16 LE/BE BOM, UTF-8, or Shift-JIS/CP932) to UTF-16 */
 wchar_t *cs_decode_text_auto(const char *raw, size_t len);
 
+/* Scan all pages and reassign created/updated timestamps (and file times) from dates found in title/body */
+int  cs_store_reassign_dates_from_body(CsStore *st, int *updated_count);
+
 #endif /* COSENSE_STORE_H */
