@@ -126,6 +126,7 @@ enum {
     IDC_FMT_SNIP   = 1048,
     IDC_FMT_HELP   = 1049,
     IDC_FMT_DEL    = 1050,
+    IDC_FMT_TABLE  = 1051,
 
     /* Read-only mode action bar buttons */
     IDC_READ_EXTED  = 1080,
@@ -137,7 +138,7 @@ enum {
     IDC_READ_HELP   = 1086
 };
 
-#define FMT_BTN_COUNT  22
+#define FMT_BTN_COUNT  23
 #define READ_BTN_COUNT 7
 
 enum {
@@ -195,6 +196,13 @@ enum {
     IDM_LANG_EN            = 2472,
     IDM_HELP_ABOUT         = 2473,
     IDM_VIEW_RIGHTBAR      = 2474,
+    IDM_TBL_INS_2X3        = 2475,
+    IDM_TBL_INS_3X3        = 2476,
+    IDM_TBL_INS_4X4        = 2477,
+    IDM_TBL_FORMAT         = 2478,
+    IDM_TBL_ADD_ROW        = 2479,
+    IDM_TBL_ADD_COL        = 2480,
+    IDM_TBL_PASTE_TSV      = 2481,
     IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
@@ -4297,6 +4305,25 @@ static void apply_wysiwyg_styles(void)
                     re_set_range_fmt(hs, le, CFM_BOLD | CFM_SIZE, CFE_BOLD, (lvl == 1 ? 290 : (lvl == 2 ? 255 : 230)), th->text, NULL);
                 } else if (t < le && buf[t] == L'>') {
                     re_set_range_fmt(t, le, CFM_COLOR | CFM_ITALIC, CFE_ITALIC, 220, th->text_dim, NULL);
+                } else if (t < le && buf[t] == L'|') {
+                    /* Markdown table row: monospace + highlight pipe separators */
+                    int is_sep = 1;
+                    LONG p;
+                    for (p = t; p < le; p++) {
+                        if (buf[p] != L'|' && buf[p] != L'-' && buf[p] != L':' && buf[p] != L' ' && buf[p] != L'\t') {
+                            is_sep = 0; break;
+                        }
+                    }
+                    re_set_range_fmt(t, le, CFM_FACE | CFM_SIZE | CFM_COLOR, 0, 200,
+                                     is_sep ? th->text_dim : th->text, L"Consolas");
+                    if (!is_sep) {
+                        for (p = t; p < le; p++) {
+                            if (buf[p] == L'|')
+                                re_set_range_fmt(p, p + 1, CFM_COLOR, 0, 200, th->link, NULL);
+                        }
+                    }
+                } else if (le - t >= 6 && _wcsnicmp(buf + t, L"table:", 6) == 0) {
+                    re_set_range_fmt(t, le, CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_COLOR, CFE_BOLD, 200, th->link, L"Consolas");
                 } else {
                     LONG q = t;
                     while (q < le) {
@@ -6268,6 +6295,349 @@ static void editor_jump_link_at_caret(void)
     free(txt);
 }
 
+/* -------------------------------------------------------------------------
+ * Markdown / Cosense Table Editing Helpers (Insert, Format, Add Row/Col, TSV)
+ * ------------------------------------------------------------------------- */
+static int tbl_display_width(const wchar_t *s)
+{
+    int w = 0;
+    while (s && *s) {
+        w += (*s >= 0x1100) ? 2 : 1;
+        s++;
+    }
+    return w;
+}
+
+static void tbl_insert_template(int rows, int cols)
+{
+    wchar_t buf[2048];
+    size_t pos = 0;
+    int r, c;
+    if (!g_app.h_editor || g_app.on_home) return;
+    if (g_app.fmt_syntax == 1) {
+        pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"\r\ntable:%ls\r\n", TR(L"\u8868", L"Table"));
+        for (r = 0; r < rows && pos < 1900; r++) {
+            buf[pos++] = L'\t';
+            for (c = 0; c < cols && pos < 1900; c++) {
+                if (c > 0) buf[pos++] = L'\t';
+                if (r == 0)
+                    pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"%ls%d", TR(L"\u5217", L"Col"), c + 1);
+                else
+                    pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"-");
+            }
+            buf[pos++] = L'\r'; buf[pos++] = L'\n';
+        }
+    } else {
+        pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"\r\n");
+        for (c = 0; c < cols && pos < 1900; c++)
+            pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"| %ls%d ", TR(L"\u5217", L"Col"), c + 1);
+        pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"|\r\n");
+        for (c = 0; c < cols && pos < 1900; c++)
+            pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"| --- ");
+        pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"|\r\n");
+        for (r = 1; r < rows && pos < 1900; r++) {
+            for (c = 0; c < cols && pos < 1900; c++)
+                pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"|     ");
+            pos += (size_t)_snwprintf(buf + pos, 2047 - pos, L"|\r\n");
+        }
+    }
+    buf[pos] = L'\0';
+    SendMessageW(g_app.h_editor, EM_REPLACESEL, TRUE, (LPARAM)buf);
+    SetFocus(g_app.h_editor);
+}
+
+static void tbl_operate_current(int op) /* 0=format, 1=add_row, 2=add_col */
+{
+    wchar_t *txt;
+    DWORD sel_s = 0, sel_e = 0;
+    int cur_line, total_lines, first_l, last_l, r, c;
+    int max_cols = 0, row_cnt = 0;
+    wchar_t cells[64][16][128];
+    int is_sep_row[64] = { 0 };
+    int col_w[16] = { 0 };
+    int start_off, end_off;
+    wchar_t *out;
+    size_t out_cap = 32768, oi = 0;
+
+    if (!g_app.h_editor || g_app.on_home) return;
+    txt = get_editor_text_alloc();
+    if (!txt) return;
+
+    SendMessageW(g_app.h_editor, EM_GETSEL, (WPARAM)&sel_s, (LPARAM)&sel_e);
+    cur_line = (int)SendMessageW(g_app.h_editor, EM_LINEFROMCHAR, (WPARAM)sel_s, 0);
+    total_lines = (int)SendMessageW(g_app.h_editor, EM_GETLINECOUNT, 0, 0);
+
+    /* Find contiguous '|' lines around cur_line */
+    first_l = last_l = cur_line;
+    {
+        wchar_t lbuf[1024];
+        int li;
+        /* Check current line */
+        *(WORD *)lbuf = 1020;
+        li = (int)SendMessageW(g_app.h_editor, EM_GETLINE, (WPARAM)cur_line, (LPARAM)lbuf);
+        lbuf[li] = L'\0';
+        {
+            const wchar_t *p = lbuf;
+            while (*p == L' ' || *p == L'\t') p++;
+            if (*p != L'|') {
+                free(txt);
+                MessageBoxW(g_app.hwnd,
+                            TR(L"\u30AB\u30FC\u30BD\u30EB\u3092 Markdown \u8868 (| ... |) \u306E\u884C\u306B\u7F6E\u3044\u3066\u304B\u3089\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+                               L"Place the caret on a Markdown table (| ... |) line first."),
+                            APP_TITLE, MB_OK | MB_ICONINFORMATION);
+                return;
+            }
+        }
+        while (first_l > 0) {
+            const wchar_t *p;
+            *(WORD *)lbuf = 1020;
+            li = (int)SendMessageW(g_app.h_editor, EM_GETLINE, (WPARAM)(first_l - 1), (LPARAM)lbuf);
+            lbuf[li] = L'\0';
+            p = lbuf; while (*p == L' ' || *p == L'\t') p++;
+            if (*p != L'|') break;
+            first_l--;
+        }
+        while (last_l + 1 < total_lines) {
+            const wchar_t *p;
+            *(WORD *)lbuf = 1020;
+            li = (int)SendMessageW(g_app.h_editor, EM_GETLINE, (WPARAM)(last_l + 1), (LPARAM)lbuf);
+            lbuf[li] = L'\0';
+            p = lbuf; while (*p == L' ' || *p == L'\t') p++;
+            if (*p != L'|') break;
+            last_l++;
+        }
+    }
+
+    memset(cells, 0, sizeof(cells));
+    for (r = first_l; r <= last_l && row_cnt < 62; r++) {
+        wchar_t lbuf[1024];
+        const wchar_t *s, *end;
+        int li, col = 0, sep = 1;
+        *(WORD *)lbuf = 1020;
+        li = (int)SendMessageW(g_app.h_editor, EM_GETLINE, (WPARAM)r, (LPARAM)lbuf);
+        while (li > 0 && (lbuf[li - 1] == L'\r' || lbuf[li - 1] == L'\n')) li--;
+        lbuf[li] = L'\0';
+        s = lbuf; end = lbuf + li;
+        while (s < end && iswspace(*s)) s++;
+        while (end > s && iswspace(end[-1])) end--;
+        for (; s < end; s++) {
+            if (*s != L'|' && *s != L'-' && *s != L':' && *s != L' ' && *s != L'\t') { sep = 0; break; }
+        }
+        is_sep_row[row_cnt] = sep;
+        s = lbuf; end = lbuf + li;
+        while (s < end && iswspace(*s)) s++;
+        while (end > s && iswspace(end[-1])) end--;
+        if (s < end && *s == L'|') s++;
+        if (end > s && end[-1] == L'|') end--;
+        while (s <= end && col < 15) {
+            const wchar_t *bar = s, *a, *b;
+            size_t clen;
+            while (bar < end && *bar != L'|') bar++;
+            a = s; b = bar;
+            while (a < b && iswspace(*a)) a++;
+            while (b > a && iswspace(b[-1])) b--;
+            clen = (size_t)(b - a);
+            if (clen >= 127) clen = 127;
+            if (clen > 0) memcpy(cells[row_cnt][col], a, clen * sizeof(wchar_t));
+            cells[row_cnt][col][clen] = L'\0';
+            col++;
+            if (bar >= end) break;
+            s = bar + 1;
+        }
+        if (col > max_cols) max_cols = col;
+        row_cnt++;
+        if (op == 1 && r == cur_line && row_cnt < 62) {
+            /* Insert blank row right below caret line */
+            is_sep_row[row_cnt] = 0;
+            row_cnt++;
+        }
+    }
+
+    if (op == 2 && max_cols < 15) {
+        if (row_cnt > 0) wcscpy(cells[0][max_cols], TR(L"\u65B0\u5217", L"Col"));
+        if (row_cnt > 1 && is_sep_row[1]) wcscpy(cells[1][max_cols], L"---");
+        max_cols++;
+    }
+
+    for (c = 0; c < max_cols; c++) {
+        col_w[c] = 3;
+        for (r = 0; r < row_cnt; r++) {
+            if (!is_sep_row[r]) {
+                int dw = tbl_display_width(cells[r][c]);
+                if (dw > col_w[c]) col_w[c] = dw;
+            }
+        }
+    }
+
+    out = (wchar_t *)calloc(out_cap, sizeof(wchar_t));
+    if (out) {
+        for (r = 0; r < row_cnt && oi < out_cap - 256; r++) {
+            if (r > 0) { out[oi++] = L'\r'; out[oi++] = L'\n'; }
+            for (c = 0; c < max_cols && oi < out_cap - 160; c++) {
+                out[oi++] = L'|'; out[oi++] = L' ';
+                if (is_sep_row[r]) {
+                    const wchar_t *cs = cells[r][c];
+                    int lc = (cs[0] == L':');
+                    int rc = (cs[0] && cs[wcslen(cs) - 1] == L':');
+                    int k, w = col_w[c];
+                    if (lc) { out[oi++] = L':'; w--; }
+                    if (rc) w--;
+                    if (w < 1) w = 1;
+                    for (k = 0; k < w; k++) out[oi++] = L'-';
+                    if (rc) out[oi++] = L':';
+                } else {
+                    int dw = tbl_display_width(cells[r][c]);
+                    int pad = col_w[c] - dw;
+                    size_t clen = wcslen(cells[r][c]);
+                    memcpy(out + oi, cells[r][c], clen * sizeof(wchar_t));
+                    oi += clen;
+                    while (pad-- > 0) out[oi++] = L' ';
+                }
+                out[oi++] = L' ';
+            }
+            out[oi++] = L'|';
+        }
+        out[oi] = L'\0';
+
+        start_off = (int)SendMessageW(g_app.h_editor, EM_LINEINDEX, (WPARAM)first_l, 0);
+        end_off   = (int)SendMessageW(g_app.h_editor, EM_LINEINDEX, (WPARAM)last_l, 0) +
+                    (int)SendMessageW(g_app.h_editor, EM_LINELENGTH, (WPARAM)SendMessageW(g_app.h_editor, EM_LINEINDEX, (WPARAM)last_l, 0), 0);
+        SendMessageW(g_app.h_editor, EM_SETSEL, (WPARAM)start_off, (LPARAM)end_off);
+        SendMessageW(g_app.h_editor, EM_REPLACESEL, TRUE, (LPARAM)out);
+        free(out);
+    }
+    free(txt);
+    SetFocus(g_app.h_editor);
+}
+
+static void tbl_paste_tsv_from_clipboard(void)
+{
+    HANDLE hData;
+    const wchar_t *clip;
+    wchar_t *out;
+    size_t out_cap = 32768, oi = 0;
+    const wchar_t *p;
+    int row = 0, cols = 0;
+
+    if (!g_app.h_editor || g_app.on_home) return;
+    if (!OpenClipboard(g_app.hwnd)) return;
+    hData = GetClipboardData(CF_UNICODETEXT);
+    if (!hData) { CloseClipboard(); return; }
+    clip = (const wchar_t *)GlobalLock(hData);
+    if (!clip) { CloseClipboard(); return; }
+
+    out = (wchar_t *)calloc(out_cap, sizeof(wchar_t));
+    if (out) {
+        if (g_app.fmt_syntax == 1) {
+            oi += (size_t)_snwprintf(out + oi, out_cap - oi - 1, L"\r\ntable:%ls\r\n", TR(L"\u8868", L"Table"));
+            p = clip;
+            while (*p && oi < out_cap - 256) {
+                const wchar_t *eol = p;
+                while (*eol && *eol != L'\r' && *eol != L'\n') eol++;
+                if (eol > p) {
+                    size_t len = (size_t)(eol - p);
+                    if (len > out_cap - oi - 8) len = out_cap - oi - 8;
+                    out[oi++] = L'\t';
+                    memcpy(out + oi, p, len * sizeof(wchar_t));
+                    oi += len;
+                    out[oi++] = L'\r'; out[oi++] = L'\n';
+                }
+                p = eol;
+                if (*p == L'\r') p++;
+                if (*p == L'\n') p++;
+            }
+        } else {
+            out[oi++] = L'\r'; out[oi++] = L'\n';
+            p = clip;
+            while (*p && oi < out_cap - 512) {
+                const wchar_t *eol = p;
+                const wchar_t *q = p;
+                int c = 0;
+                while (*eol && *eol != L'\r' && *eol != L'\n') eol++;
+                if (eol == p) {
+                    p = eol;
+                    if (*p == L'\r') p++;
+                    if (*p == L'\n') p++;
+                    continue;
+                }
+                while (q <= eol && oi < out_cap - 256) {
+                    const wchar_t *tab = q;
+                    size_t clen;
+                    while (tab < eol && *tab != L'\t') tab++;
+                    clen = (size_t)(tab - q);
+                    if (clen > 120) clen = 120;
+                    out[oi++] = L'|'; out[oi++] = L' ';
+                    memcpy(out + oi, q, clen * sizeof(wchar_t));
+                    oi += clen;
+                    out[oi++] = L' ';
+                    c++;
+                    if (tab >= eol) break;
+                    q = tab + 1;
+                }
+                out[oi++] = L'|'; out[oi++] = L'\r'; out[oi++] = L'\n';
+                if (row == 0) {
+                    int k;
+                    cols = c;
+                    for (k = 0; k < cols && oi < out_cap - 128; k++)
+                        oi += (size_t)_snwprintf(out + oi, out_cap - oi - 1, L"| --- ");
+                    out[oi++] = L'|'; out[oi++] = L'\r'; out[oi++] = L'\n';
+                }
+                row++;
+                p = eol;
+                if (*p == L'\r') p++;
+                if (*p == L'\n') p++;
+            }
+        }
+        out[oi] = L'\0';
+        GlobalUnlock(hData);
+        CloseClipboard();
+        if (oi > 2) {
+            SendMessageW(g_app.h_editor, EM_REPLACESEL, TRUE, (LPARAM)out);
+            if (g_app.fmt_syntax == 0) tbl_operate_current(0);
+        }
+        free(out);
+    } else {
+        GlobalUnlock(hData);
+        CloseClipboard();
+    }
+    SetFocus(g_app.h_editor);
+}
+
+static void show_fmt_table_menu(void)
+{
+    HMENU hm = CreatePopupMenu();
+    RECT rc;
+    int cmd;
+    if (!hm) return;
+    AppendMenuW(hm, MF_STRING, IDM_TBL_INS_2X3, TR(L"2\u5217 \u00D7 3\u884C \u306E\u8868\u3092\u633F\u5165", L"Insert 2x3 Table"));
+    AppendMenuW(hm, MF_STRING, IDM_TBL_INS_3X3, TR(L"3\u5217 \u00D7 3\u884C \u306E\u8868\u3092\u633F\u5165", L"Insert 3x3 Table"));
+    AppendMenuW(hm, MF_STRING, IDM_TBL_INS_4X4, TR(L"4\u5217 \u00D7 4\u884C \u306E\u8868\u3092\u633F\u5165", L"Insert 4x4 Table"));
+    AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hm, MF_STRING, IDM_TBL_FORMAT,  TR(L"\u73FE\u5728\u306E\u8868\u3092\u81EA\u52D5\u6574\u5F62 (\u5217\u5E45\u63C3\u3048)", L"Auto-Format Current Table"));
+    AppendMenuW(hm, MF_STRING, IDM_TBL_ADD_ROW, TR(L"\u73FE\u5728\u306E\u8868\u306B\u884C\u3092\u8FFD\u52A0", L"Add Row to Current Table"));
+    AppendMenuW(hm, MF_STRING, IDM_TBL_ADD_COL, TR(L"\u73FE\u5728\u306E\u8868\u306B\u5217\u3092\u8FFD\u52A0", L"Add Column to Current Table"));
+    AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hm, MF_STRING, IDM_TBL_PASTE_TSV, TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9 (Excel/TSV) \u3092\u8868\u3068\u3057\u3066\u8CBC\u308A\u4ED8\u3051", L"Paste Clipboard (Excel/TSV) as Table"));
+
+    if (g_app.h_fmt[22])
+        GetWindowRect(g_app.h_fmt[22], &rc);
+    else
+        GetWindowRect(g_app.hwnd, &rc);
+
+    SetForegroundWindow(g_app.hwnd);
+    cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, rc.left, rc.bottom + 1, 0, g_app.hwnd, NULL);
+    PostMessageW(g_app.hwnd, WM_NULL, 0, 0);
+    DestroyMenu(hm);
+
+    if (cmd == IDM_TBL_INS_2X3)       tbl_insert_template(3, 2);
+    else if (cmd == IDM_TBL_INS_3X3)  tbl_insert_template(3, 3);
+    else if (cmd == IDM_TBL_INS_4X4)  tbl_insert_template(4, 4);
+    else if (cmd == IDM_TBL_FORMAT)   tbl_operate_current(0);
+    else if (cmd == IDM_TBL_ADD_ROW)  tbl_operate_current(1);
+    else if (cmd == IDM_TBL_ADD_COL)  tbl_operate_current(2);
+    else if (cmd == IDM_TBL_PASTE_TSV) tbl_paste_tsv_from_clipboard();
+}
+
 static LRESULT CALLBACK editor_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg) {
@@ -6293,6 +6663,54 @@ static LRESULT CALLBACK editor_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         }
         if (wParam == VK_TAB) {
             int shift = (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0;
+            /* If caret is inside a Markdown table row, Tab / Shift+Tab jumps between cells */
+            {
+                DWORD s = 0, e = 0;
+                int line, lstart, llen;
+                wchar_t lbuf[1024];
+                SendMessageW(hwnd, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
+                line = (int)SendMessageW(hwnd, EM_LINEFROMCHAR, (WPARAM)s, 0);
+                lstart = (int)SendMessageW(hwnd, EM_LINEINDEX, (WPARAM)line, 0);
+                *(WORD *)lbuf = 1020;
+                llen = (int)SendMessageW(hwnd, EM_GETLINE, (WPARAM)line, (LPARAM)lbuf);
+                lbuf[llen] = L'\0';
+                {
+                    const wchar_t *p = lbuf;
+                    while (*p == L' ' || *p == L'\t') p++;
+                    if (*p == L'|') {
+                        int rel = (int)s - lstart;
+                        int target = -1, k;
+                        if (!shift) {
+                            for (k = rel + 1; k < llen; k++) {
+                                if (lbuf[k] == L'|') {
+                                    int npos = k + 1;
+                                    while (npos < llen && lbuf[npos] == L' ') npos++;
+                                    if (npos < llen && lbuf[npos] != L'\r' && lbuf[npos] != L'\n')
+                                        target = lstart + npos;
+                                    break;
+                                }
+                            }
+                        } else {
+                            int seen = 0;
+                            for (k = rel - 1; k >= 0; k--) {
+                                if (lbuf[k] == L'|') {
+                                    seen++;
+                                    if (seen == 2) {
+                                        int npos = k + 1;
+                                        while (npos < llen && lbuf[npos] == L' ') npos++;
+                                        target = lstart + npos;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (target >= 0) {
+                            SendMessageW(hwnd, EM_SETSEL, (WPARAM)target, (LPARAM)target);
+                            return 0;
+                        }
+                    }
+                }
+            }
             editor_indent_line(shift);
             return 0;
         }
@@ -6602,7 +7020,7 @@ static void layout_controls(void)
         }
         int att_cnt = cs_store_list_attachments(&g_app.store, current_page_doc_name(), NULL, NULL, 1);
         int att_h = (att_cnt > 0 && body_h > 120) ? 30 : 0;
-        static const int fwidths[FMT_BTN_COUNT] = { 56, 30, 30, 26, 26, 26, 26, 30, 34, 26, 44, 48, 42, 44, 68, 52, 24, 24, 42, 52, 24, 42 };
+        static const int fwidths[FMT_BTN_COUNT] = { 56, 30, 30, 26, 26, 26, 26, 30, 34, 26, 44, 48, 42, 44, 68, 52, 24, 24, 42, 52, 24, 42, 44 };
         static const int rwidths[READ_BTN_COUNT] = { 134, 134, 54, 122, 52, 52, 26 };
         if (g_app.view_mode == VIEW_READ) {
             for (i = 0; i < FMT_BTN_COUNT; i++)
@@ -7591,12 +8009,12 @@ static void refresh_localized_controls(void)
         static const wchar_t *flbls_ja[FMT_BTN_COUNT] = {
             L"MD", L"H1", L"H2", L"B", L"I", L"S", L"U",
             L"\u2022", L"\u2611", L">", L"</>", L"\u30EA\u30F3\u30AF", L"#\u30BF\u30B0", L"\u753B\u50CF", L"\u672C\u6587\u8AAD\u8FBC",
-            L"\u4E88\u5B9A\u25BE", L"\u2191", L"\u2193", L"\u6DFB\u4ED8", L"\u5B9A\u578B\u25BE", L"?", L"\u524A\u9664"
+            L"\u4E88\u5B9A\u25BE", L"\u2191", L"\u2193", L"\u6DFB\u4ED8", L"\u5B9A\u578B\u25BE", L"?", L"\u524A\u9664", L"\u8868\u25BE"
         };
         static const wchar_t *flbls_en[FMT_BTN_COUNT] = {
             L"MD", L"H1", L"H2", L"B", L"I", L"S", L"U",
             L"\u2022", L"\u2611", L">", L"</>", L"Link", L"#Tag", L"Img", L"Insert",
-            L"Plan\u25BE", L"\u2191", L"\u2193", L"File", L"Snip\u25BE", L"?", L"Del"
+            L"Plan\u25BE", L"\u2191", L"\u2193", L"File", L"Snip\u25BE", L"?", L"Del", L"Tbl\u25BE"
         };
         const wchar_t **fl = g_app.ui_lang ? flbls_en : flbls_ja;
         for (i = 1; i < FMT_BTN_COUNT; i++) {
@@ -7687,6 +8105,7 @@ static void rebuild_toolbar_tooltips(HWND hwnd)
     add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[19],   TR(L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u3092\u633F\u5165 (snippets/ \u30FB\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u306F Ctrl+Alt+I)", L"Insert Snippet (snippets/ or Ctrl+Alt+I)"));
     add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[20],   TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u958B\u304F [F1 / Ctrl+/]", L"Open Syntax Cheatsheet [F1 / Ctrl+/]"));
     add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[21],   TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664 (\u30B4\u30DF\u7BB1\u5C65\u6B74\u3078\u9000\u907F)", L"Delete This Page (Move to Trash)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[22],   TR(L"\u8868\u306E\u633F\u5165\u30FB\u81EA\u52D5\u6574\u5F62\u30FB\u884C/\u5217\u8FFD\u52A0\u30FBExcel/TSV\u8CBC\u308A\u4ED8\u3051 (Tab\u3067\u30BB\u30EB\u79FB\u52D5)", L"Table: Insert / Auto-Format / Add Row & Col / Paste Excel TSV (Tab: Next Cell)"));
 
     /* Read-only action bar tooltips */
     add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_read_btn[0], TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F [Ctrl+E]", L"Open in External Editor [Ctrl+E]"));
@@ -7784,7 +8203,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             static const wchar_t *flbls[FMT_BTN_COUNT] = {
                 L"MD", L"H1", L"H2", L"B", L"I", L"S", L"U",
                 L"\u2022", L"\u2611", L">", L"</>", L"\u30EA\u30F3\u30AF", L"#\u30BF\u30B0", L"\u753B\u50CF", L"\u672C\u6587\u8AAD\u8FBC",
-                L"\u4E88\u5B9A\u25BE", L"\u2191", L"\u2193", L"\u6DFB\u4ED8", L"\u5B9A\u578B\u25BE", L"?", L"\u524A\u9664"
+                L"\u4E88\u5B9A\u25BE", L"\u2191", L"\u2193", L"\u6DFB\u4ED8", L"\u5B9A\u578B\u25BE", L"?", L"\u524A\u9664", L"\u8868\u25BE"
             };
             int i;
             for (i = 0; i < FMT_BTN_COUNT; i++) {
@@ -8526,6 +8945,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             break;
         case IDC_FMT_HOWM:
             show_fmt_howm_menu();
+            break;
+        case IDC_FMT_TABLE:
+            show_fmt_table_menu();
             break;
         case IDC_FMT_UP:
         case IDM_EDIT_LINE_UP:

@@ -1452,6 +1452,165 @@ static void draw_inline_runs(
     *py += line_h + extra_down + 2;
 }
 
+/* -------------------------------------------------------------------------
+ * Preview Table Renderer (Markdown pipe tables & Cosense table: blocks)
+ * ------------------------------------------------------------------------- */
+#define PTBL_MAX_ROWS 64
+#define PTBL_MAX_COLS 16
+#define PTBL_CELL_CAP 128
+
+typedef struct PreviewTable {
+    wchar_t cells[PTBL_MAX_ROWS][PTBL_MAX_COLS][PTBL_CELL_CAP];
+    int     align[PTBL_MAX_COLS]; /* 0=left, 1=center, 2=right */
+    int     rows;
+    int     cols;
+    int     has_header;
+} PreviewTable;
+
+static int is_md_table_sep_line(const wchar_t *t, const wchar_t *eol, int *align_out, int max_cols)
+{
+    const wchar_t *p = t;
+    int has_dash = 0, has_pipe = 0, col = 0;
+    if (!t || t >= eol) return 0;
+    while (p < eol) {
+        if (*p == L'|') has_pipe = 1;
+        else if (*p == L'-') has_dash = 1;
+        else if (*p != L':' && *p != L' ' && *p != L'\t') return 0;
+        p++;
+    }
+    if (!has_dash || !has_pipe) return 0;
+    if (align_out && max_cols > 0) {
+        const wchar_t *s = t;
+        if (*s == L'|') s++;
+        while (s < eol && col < max_cols) {
+            const wchar_t *bar = s;
+            const wchar_t *a, *b;
+            while (bar < eol && *bar != L'|') bar++;
+            a = s; b = bar;
+            while (a < b && iswspace(*a)) a++;
+            while (b > a && iswspace(b[-1])) b--;
+            if (b > a) {
+                int lc = (*a == L':'), rc = (b[-1] == L':');
+                align_out[col++] = (lc && rc) ? 1 : (rc ? 2 : 0);
+            }
+            s = (bar < eol) ? (bar + 1) : eol;
+        }
+    }
+    return 1;
+}
+
+static int parse_md_table_row(const wchar_t *t, const wchar_t *eol, wchar_t out_cells[PTBL_MAX_COLS][PTBL_CELL_CAP])
+{
+    const wchar_t *s = t;
+    const wchar_t *end = eol;
+    int col = 0;
+    while (s < end && iswspace(*s)) s++;
+    while (end > s && iswspace(end[-1])) end--;
+    if (s < end && *s == L'|') s++;
+    if (end > s && end[-1] == L'|') end--;
+    while (s <= end && col < PTBL_MAX_COLS) {
+        const wchar_t *bar = s;
+        const wchar_t *a, *b;
+        size_t clen;
+        while (bar < end && *bar != L'|') bar++;
+        a = s; b = bar;
+        while (a < b && iswspace(*a)) a++;
+        while (b > a && iswspace(b[-1])) b--;
+        clen = (size_t)(b - a);
+        if (clen >= PTBL_CELL_CAP) clen = PTBL_CELL_CAP - 1;
+        if (clen > 0) memcpy(out_cells[col], a, clen * sizeof(wchar_t));
+        out_cells[col][clen] = L'\0';
+        col++;
+        if (bar >= end) break;
+        s = bar + 1;
+    }
+    return col;
+}
+
+static void draw_preview_table(HDC hdc, const CsRenderCtx *rc, const PreviewTable *tbl,
+                               int x0, int max_x, int *py, const RECT *area)
+{
+    const CsTheme *th = &rc->th;
+    int col_w[PTBL_MAX_COLS] = { 0 };
+    int r, c, total_w = 0, avail_w = max_x - x0;
+    int row_h = 26;
+    int y = *py + 4;
+    HBRUSH hdr_br, alt_br, cell_br;
+    HPEN pen;
+    HGDIOBJ op, of;
+    COLORREF hdr_col = blend_rgb(th->panel_bg, th->link, th->is_dark ? 22 : 12, 100);
+
+    if (!tbl || tbl->rows <= 0 || tbl->cols <= 0 || avail_w < 60) return;
+
+    /* Measure natural column widths */
+    of = SelectObject(hdc, rc->f_bold);
+    for (c = 0; c < tbl->cols; c++) {
+        col_w[c] = 44;
+        for (r = 0; r < tbl->rows; r++) {
+            SIZE sz = { 0, 0 };
+            const wchar_t *txt = tbl->cells[r][c];
+            if (txt[0]) {
+                SelectObject(hdc, (r == 0 && tbl->has_header) ? rc->f_bold : rc->f_body);
+                GetTextExtentPoint32W(hdc, txt, (int)wcslen(txt), &sz);
+                if (sz.cx + 18 > col_w[c]) col_w[c] = sz.cx + 18;
+            }
+        }
+        total_w += col_w[c];
+    }
+    SelectObject(hdc, of);
+
+    if (total_w > avail_w) {
+        int sum = 0;
+        for (c = 0; c < tbl->cols; c++) {
+            col_w[c] = (col_w[c] * avail_w) / total_w;
+            if (col_w[c] < 36) col_w[c] = 36;
+            sum += col_w[c];
+        }
+        total_w = (sum < avail_w) ? sum : avail_w;
+    }
+
+    hdr_br  = CreateSolidBrush(hdr_col);
+    alt_br  = CreateSolidBrush(th->panel_bg);
+    cell_br = CreateSolidBrush(th->card_bg);
+    pen     = CreatePen(PS_SOLID, 1, th->border);
+
+    for (r = 0; r < tbl->rows; r++) {
+        int ry = y + r * row_h;
+        RECT rr = { x0, ry, x0 + total_w, ry + row_h };
+        if (rr.bottom >= area->top && rr.top <= area->bottom) {
+            int cx = x0;
+            FillRect(hdc, &rr, (r == 0 && tbl->has_header) ? hdr_br : ((r & 1) ? cell_br : alt_br));
+            op = SelectObject(hdc, pen);
+            MoveToEx(hdc, rr.left, rr.top, NULL); LineTo(hdc, rr.right, rr.top);
+            if (r == tbl->rows - 1) {
+                MoveToEx(hdc, rr.left, rr.bottom, NULL); LineTo(hdc, rr.right, rr.bottom);
+            }
+            of = SelectObject(hdc, (r == 0 && tbl->has_header) ? rc->f_bold : rc->f_body);
+            SetTextColor(hdc, th->text);
+            for (c = 0; c < tbl->cols; c++) {
+                int cw = col_w[c];
+                RECT cr = { cx + 6, ry, cx + cw - 6, ry + row_h };
+                UINT fmt = DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS |
+                           (tbl->align[c] == 2 ? DT_RIGHT : (tbl->align[c] == 1 ? DT_CENTER : DT_LEFT));
+                MoveToEx(hdc, cx, ry, NULL); LineTo(hdc, cx, ry + row_h);
+                if (cr.right > cr.left && tbl->cells[r][c][0])
+                    DrawTextW(hdc, tbl->cells[r][c], -1, &cr, fmt);
+                cx += cw;
+            }
+            MoveToEx(hdc, rr.right, ry, NULL); LineTo(hdc, rr.right, ry + row_h);
+            SelectObject(hdc, of);
+            SelectObject(hdc, op);
+        }
+    }
+
+    DeleteObject(hdr_br);
+    DeleteObject(alt_br);
+    DeleteObject(cell_br);
+    DeleteObject(pen);
+
+    *py = y + tbl->rows * row_h + 8;
+}
+
 int cs_render_preview(
     HDC hdc,
     const CsRenderCtx *rc,
@@ -1657,7 +1816,101 @@ int cs_render_preview(
             if (in_code && t < eol && indent <= code_indent)
                 in_code = 0;
 
-            if (!in_code && (size_t)(eol - t) >= 5 && _wcsnicmp(t, L"code:", 5) == 0) {
+            if (!in_code && (size_t)(eol - t) >= 6 && _wcsnicmp(t, L"table:", 6) == 0) {
+                /* Cosense table:Title (indented tab-separated rows) */
+                PreviewTable *tbl = (PreviewTable *)calloc(1, sizeof(PreviewTable));
+                int t_indent = indent;
+                int x0 = area->left + pad + indent * 16;
+                if (y + 20 >= area->top && y <= area->bottom) {
+                    SelectObject(hdc, rc->f_small);
+                    SetTextColor(hdc, th->text_dim);
+                    TextOutW(hdc, x0, y + 2, t, (int)(eol - t));
+                }
+                y += 20;
+                if (tbl) {
+                    tbl->has_header = 1;
+                    while (*eol) {
+                        const wchar_t *ns = (*eol == L'\r' && eol[1] == L'\n') ? (eol + 2) : (eol + 1);
+                        const wchar_t *ne = ns, *nt = ns;
+                        int ni = 0;
+                        while (*ne && *ne != L'\r' && *ne != L'\n') ne++;
+                        while (nt < ne && (*nt == L' ' || *nt == L'\t')) { ni++; nt++; }
+                        if (nt == ne || ni <= t_indent) break;
+                        if (tbl->rows < PTBL_MAX_ROWS) {
+                            const wchar_t *p = nt;
+                            int col = 0;
+                            while (p <= ne && col < PTBL_MAX_COLS) {
+                                const wchar_t *tab = p;
+                                size_t clen;
+                                while (tab < ne && *tab != L'\t') tab++;
+                                clen = (size_t)(tab - p);
+                                if (clen >= PTBL_CELL_CAP) clen = PTBL_CELL_CAP - 1;
+                                if (clen > 0) memcpy(tbl->cells[tbl->rows][col], p, clen * sizeof(wchar_t));
+                                tbl->cells[tbl->rows][col][clen] = L'\0';
+                                col++;
+                                if (tab >= ne) break;
+                                p = tab + 1;
+                            }
+                            if (col > tbl->cols) tbl->cols = col;
+                            tbl->rows++;
+                        }
+                        eol = ne;
+                        line_no++;
+                    }
+                    if (tbl->rows > 0 && tbl->cols > 0)
+                        draw_preview_table(hdc, rc, tbl, x0, max_x, &y, area);
+                    free(tbl);
+                }
+            } else if (!in_code && t < eol && wcschr(t, L'|') != NULL && wcschr(t, L'|') < eol) {
+                /* Check if next line is a Markdown table separator | --- | --- | */
+                const wchar_t *ns = (*eol == L'\r' && eol[1] == L'\n') ? (eol + 2) : (*eol ? (eol + 1) : NULL);
+                const wchar_t *ne = ns, *nt = ns;
+                int tmp_align[PTBL_MAX_COLS] = { 0 };
+                int is_tbl = 0;
+                if (ns) {
+                    while (*ne && *ne != L'\r' && *ne != L'\n') ne++;
+                    while (nt < ne && (*nt == L' ' || *nt == L'\t')) nt++;
+                    is_tbl = is_md_table_sep_line(nt, ne, tmp_align, PTBL_MAX_COLS);
+                }
+                if (is_tbl) {
+                    PreviewTable *tbl = (PreviewTable *)calloc(1, sizeof(PreviewTable));
+                    if (tbl) {
+                        int c;
+                        tbl->has_header = 1;
+                        tbl->cols = parse_md_table_row(t, eol, tbl->cells[0]);
+                        tbl->rows = 1;
+                        for (c = 0; c < PTBL_MAX_COLS; c++) tbl->align[c] = tmp_align[c];
+                        eol = ne;
+                        line_no++;
+                        while (*eol) {
+                            const wchar_t *rs = (*eol == L'\r' && eol[1] == L'\n') ? (eol + 2) : (eol + 1);
+                            const wchar_t *re = rs, *rt = rs;
+                            const wchar_t *pipe;
+                            while (*re && *re != L'\r' && *re != L'\n') re++;
+                            while (rt < re && (*rt == L' ' || *rt == L'\t')) rt++;
+                            pipe = wcschr(rt, L'|');
+                            if (rt == re || !pipe || pipe >= re) break;
+                            if (tbl->rows < PTBL_MAX_ROWS) {
+                                int rc_cols = parse_md_table_row(rt, re, tbl->cells[tbl->rows]);
+                                if (rc_cols > tbl->cols) tbl->cols = rc_cols;
+                                tbl->rows++;
+                            }
+                            eol = re;
+                            line_no++;
+                        }
+                        draw_preview_table(hdc, rc, tbl, area->left + pad, max_x, &y, area);
+                        free(tbl);
+                    }
+                } else {
+                    int x0 = area->left + pad + indent * 18;
+                    if (indent > 0 && y + 20 >= area->top && y <= area->bottom) {
+                        SelectObject(hdc, rc->f_body);
+                        SetTextColor(hdc, th->text_dim);
+                        TextOutW(hdc, x0 - 12, y, L"\u2022", 1);
+                    }
+                    draw_inline_runs(hdc, rc, st, t, eol, x0, max_x, &y, area, hits);
+                }
+            } else if (!in_code && (size_t)(eol - t) >= 5 && _wcsnicmp(t, L"code:", 5) == 0) {
                 RECT cr = { area->left + pad + indent * 16, y, max_x, y + 22 };
                 in_code = 1;
                 code_indent = indent;
