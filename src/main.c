@@ -5697,8 +5697,17 @@ static void show_calendar_add_menu(int ymd, int sx, int sy)
     AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hm, MF_STRING, IDM_CAL_NEW_HERE,  l4);
 
-    SetForegroundWindow(g_app.hwnd);
-    cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, sx, sy, 0, g_app.hwnd, NULL);
+    {
+        POINT cur;
+        RECT wr;
+        UINT flags = TPM_RETURNCMD | TPM_TOPALIGN;
+        GetCursorPos(&cur);
+        GetWindowRect(g_app.hwnd, &wr);
+        (void)sx; (void)sy;
+        flags |= (cur.x > wr.right - 260) ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
+        SetForegroundWindow(g_app.hwnd);
+        cmd = TrackPopupMenu(hm, flags, cur.x, cur.y, 0, g_app.hwnd, NULL);
+    }
     PostMessageW(g_app.hwnd, WM_NULL, 0, 0);
     DestroyMenu(hm);
 
@@ -5748,8 +5757,17 @@ static void show_calendar_day_menu(int ymd, int sx, int sy)
     AppendMenuW(hm, MF_STRING, IDM_CAL_ADD_TODO,  todo_lbl);
     AppendMenuW(hm, MF_STRING, IDM_CAL_NEW_HERE,  new_lbl);
 
-    SetForegroundWindow(g_app.hwnd);
-    cmd = TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, sx, sy, 0, g_app.hwnd, NULL);
+    {
+        POINT cur;
+        RECT wr;
+        UINT flags = TPM_RETURNCMD | TPM_TOPALIGN;
+        GetCursorPos(&cur);
+        GetWindowRect(g_app.hwnd, &wr);
+        (void)sx; (void)sy;
+        flags |= (cur.x > wr.right - 260) ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
+        SetForegroundWindow(g_app.hwnd);
+        cmd = TrackPopupMenu(hm, flags, cur.x, cur.y, 0, g_app.hwnd, NULL);
+    }
     PostMessageW(g_app.hwnd, WM_NULL, 0, 0);
     DestroyMenu(hm);
 
