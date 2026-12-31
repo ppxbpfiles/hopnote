@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HopNote Help</title>
+<style>
+  :root {
+    --bg: #141821;
+    --bg-side: #10141c;
+    --bg-card: #1b2130;
+    --bg-code: #0e121a;
+    --fg: #e2e8f2;
+    --fg-muted: #98a6be;
+    --accent: #68a8ff;
+    --border: #2a3449;
+    --kbd-bg: #252e42;
+    --kbd-bd: #3d4b68;
+    --hl: rgba(255, 210, 70, 0.28);
+  }
+  body.light {
+    --bg: #f6f8fb;
+    --bg-side: #eceff5;
+    --bg-card: #ffffff;
+    --bg-code: #eef2f7;
+    --fg: #1d2433;
+    --fg-muted: #56637a;
+    --accent: #1d64d0;
+    --border: #d2dae6;
+    --kbd-bg: #ffffff;
+    --kbd-bd: #bcc6d6;
+    --hl: rgba(255, 215, 0, 0.45);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans", sans-serif;
+    font-size: 14px; line-height: 1.65;
+    background: var(--bg); color: var(--fg);
+  }
+  .layout { display: flex; height: 100vh; overflow: hidden; }
+  .sidebar {
+    width: 270px; flex-shrink: 0;
+    background: var(--bg-side);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    padding: 14px 12px;
+  }
+  .brand {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .brand h1 { font-size: 16px; margin: 0; color: var(--accent); letter-spacing: 0.02em; }
+  .theme-btn {
+    background: var(--bg-card); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 4px;
+    padding: 3px 8px; font-size: 12px; cursor: pointer;
+  }
+  .search-box {
+    width: 100%; padding: 7px 10px; margin-bottom: 8px;
+    background: var(--bg-card); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 4px;
+    font-size: 13px; outline: none;
+  }
+  .search-box:focus { border-color: var(--accent); }
+  .search-status {
+    font-size: 12px; color: var(--fg-muted);
+    min-height: 18px; margin-bottom: 6px;
+  }
+  .toc {
+    overflow-y: auto; flex: 1; list-style: none;
+    margin: 0; padding: 0;
+  }
+  .toc li { margin: 2px 0; }
+  .toc a {
+    display: block; padding: 6px 8px; border-radius: 4px;
+    color: var(--fg); text-decoration: none; font-size: 13px;
+  }
+  .toc a:hover, .toc a.active {
+    background: var(--bg-card); color: var(--accent);
+  }
+  .main {
+    flex: 1; overflow-y: auto; padding: 24px 36px 64px;
+    max-width: 980px;
+  }
+  section {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 18px 22px;
+    margin-bottom: 20px;
+  }
+  section.hidden { display: none; }
+  h2 {
+    margin: 0 0 12px; padding-bottom: 6px;
+    font-size: 17px; color: var(--accent);
+    border-bottom: 1px solid var(--border);
+  }
+  h3 { margin: 16px 0 8px; font-size: 14.5px; color: var(--fg); }
+  p { margin: 6px 0 10px; }
+  ul { margin: 6px 0 10px; padding-left: 20px; }
+  li { margin: 3px 0; }
+  table {
+    width: 100%; border-collapse: collapse; margin: 8px 0 12px;
+    font-size: 13.5px;
+  }
+  th, td {
+    text-align: left; padding: 7px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { color: var(--fg-muted); font-weight: 600; width: 230px; }
+  kbd {
+    display: inline-block; padding: 1px 6px;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 12px; line-height: 1.4;
+    background: var(--kbd-bg); border: 1px solid var(--kbd-bd);
+    border-radius: 3px; color: var(--fg);
+    white-space: nowrap;
+  }
+  code, pre {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    background: var(--bg-code); border-radius: 4px;
+  }
+  code { padding: 1px 5px; font-size: 12.5px; }
+  pre {
+    padding: 10px 12px; overflow-x: auto;
+    border: 1px solid var(--border); font-size: 12.5px;
+    margin: 8px 0 12px;
+  }
+  .note {
+    border-left: 3px solid var(--accent);
+    background: var(--bg-code);
+    padding: 8px 12px; margin: 10px 0;
+    font-size: 13px; color: var(--fg-muted);
+  }
+  mark { background: var(--hl); color: inherit; padding: 0 1px; border-radius: 2px; }
+  @media (max-width: 760px) {
+    .layout { flex-direction: column; height: auto; overflow: visible; }
+    .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+    .main { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <h1>HopNote Help</h1>
+      <button class="theme-btn" id="themeBtn" type="button">Light / Dark</button>
+    </div>
+    <input class="search-box" id="searchBox" type="search" placeholder="Search (e.g. howm, vault, MCP)...">
+    <div class="search-status" id="searchStatus"></div>
+    <ul class="toc" id="toc">
+      <li><a href="#sec-overview">1. Overview &amp; Views</a></li>
+      <li><a href="#sec-syntax">2. Syntax Reference (MD / Cosense)</a></li>
+      <li><a href="#sec-search">3. 2-Hop Links, Search &amp; Grep</a></li>
+      <li><a href="#sec-calendar">4. Calendar &amp; howm Reminders</a></li>
+      <li><a href="#sec-scrap">5. Clipboard Watch, Sticky Pad &amp; Snippets</a></li>
+      <li><a href="#sec-media">6. Images, Attachments &amp; External Tools</a></li>
+      <li><a href="#sec-project">7. Projects, Trash &amp; Encrypted Vault</a></li>
+      <li><a href="#sec-io">8. Import &amp; Export</a></li>
+      <li><a href="#sec-keys">9. Shortcuts &amp; CLI Options</a></li>
+      <li><a href="#sec-mcp">10. AI Integration (MCP) &amp; Files</a></li>
+    </ul>
+  </aside>
+
+  <main class="main" id="main">
+    <section id="sec-overview">
+      <h2>1. Overview &amp; Views</h2>
+      <p>HopNote is a portable local card-note application storing one note per plain text file (<code>.md</code> / <code>.sb</code> / <code>.scb</code> / <code>.txt</code>) alongside the executable without using the Windows registry.</p>
+      <table>
+        <tr><th>View / Pane</th><th>How to Switch</th><th>Description</th></tr>
+        <tr><td>Card Grid</td><td>Toolbar / <kbd>Esc</kbd></td><td>Browse notes as cards with image thumbnails</td></tr>
+        <tr><td>Title List</td><td>Toolbar list button</td><td>Compact list showing title, excerpt, link count, and date</td></tr>
+        <tr><td>Monthly Calendar</td><td>Toolbar calendar button</td><td>View notes by date and manage howm schedules &amp; TODOs</td></tr>
+        <tr><td>Left Tree Pane</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td><td>Pinned, Recent, All (<code>/</code> hierarchy), Tags, By Month, and Trash</td></tr>
+        <tr><td>Read / Edit / Split</td><td>Double-click / Toolbar</td><td>Double-click Read View to edit; auto-saves 450ms after typing stops</td></tr>
+      </table>
+      <div class="note">Open the compact modeless cheatsheet anytime with <kbd>F1</kbd> (Help &rarr; Syntax Cheatsheet). This full help file (<code>help_en.html</code>) opens via Help &rarr; Open Full Help.</div>
+    </section>
+
+    <section id="sec-syntax">
+      <h2>2. Syntax Reference (MD / Cosense)</h2>
+      <p>Both Markdown and Cosense (Scrapbox) syntax can be used together. Styling is rendered live in RichEdit while editing.</p>
+      <table>
+        <tr><th>Element</th><th>Markdown Syntax</th><th>Cosense Syntax</th></tr>
+        <tr><td>Internal Link</td><td><code>[[Page]]</code> / <code>[[Page|Alias]]</code></td><td><code>[Page]</code></td></tr>
+        <tr><td>Tag</td><td><code>#tag</code></td><td><code>#tag</code></td></tr>
+        <tr><td>External URL</td><td><code>[Label](https://...)</code></td><td><code>[https://... Label]</code></td></tr>
+        <tr><td>Headings</td><td><code># H1</code> / <code>## H2</code> / <code>### H3</code></td><td><code>[*** Large]</code> / <code>[** Medium]</code></td></tr>
+        <tr><td>Emphasis &amp; Code</td><td><code>**bold**</code> / <code>*italic*</code> / <code>~~strike~~</code> / <code>`code`</code></td><td><code>[* bold]</code> / <code>[/ italic]</code> / <code>[- strike]</code> / <code>[_ underline]</code></td></tr>
+        <tr><td>Lists &amp; Checkboxes</td><td><code>- item</code> / <code>- [ ]</code> / <code>- [x]</code></td><td>Leading spaces/tabs (<kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> to indent/unindent)</td></tr>
+        <tr><td>Quote &amp; Code Block</td><td><code>&gt; quote</code> / <code>```lang ... ```</code></td><td><code>&gt; quote</code> / <code>code:filename</code></td></tr>
+        <tr><td>Local Image</td><td><code>![alt](./image/&lt;doc&gt;/file.png)</code></td><td><code>[./image/&lt;doc&gt;/file.png]</code></td></tr>
+        <tr><td>Math (LaTeX)</td><td>Inline <code>$...$</code> / Display <code>$$...$$</code></td><td><code>[$ ...]</code></td></tr>
+      </table>
+      <h3>Editing Aids</h3>
+      <ul>
+        <li>Typing <code>[</code> pops up page-title autocomplete (<kbd>↑</kbd>/<kbd>↓</kbd> + <kbd>Enter</kbd>/<kbd>Tab</kbd> to insert, <kbd>Esc</kbd> to dismiss).</li>
+        <li>Formatting shortcuts: <kbd>Ctrl</kbd>+<kbd>B</kbd> (Bold), <kbd>Ctrl</kbd>+<kbd>I</kbd> (Italic), <kbd>Ctrl</kbd>+<kbd>L</kbd> (Link), <kbd>Ctrl</kbd>+<kbd>1</kbd> (H1), <kbd>Ctrl</kbd>+<kbd>2</kbd> (H2).</li>
+        <li>Move lines or selected blocks up/down with <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd>.</li>
+        <li>Table insertion, formatting, and TSV paste are available from the menu and formatting toolbar.</li>
+      </ul>
+    </section>
+
+    <section id="sec-search">
+      <h2>3. 2-Hop Links, Search &amp; Grep</h2>
+      <h3>2-Hop Links</h3>
+      <ul>
+        <li>Every page shows <strong>1-hop</strong> (direct links &amp; backlinks) and <strong>2-hop</strong> (notes sharing links or tags) cards at the bottom.</li>
+        <li><kbd>Ctrl</kbd>+Click (or press <kbd>F3</kbd>) on any link or tag in the editor to jump to that page.</li>
+      </ul>
+      <h3>Home Search Bar &amp; History</h3>
+      <ul>
+        <li>Press <kbd>Ctrl</kbd>+<kbd>K</kbd> or <kbd>/</kbd> to focus the search bar for space-separated AND search. Press <kbd>Enter</kbd> to open the matching note or create a new one.</li>
+        <li>Use <code>×</code> to clear and <code>▾</code> (<kbd>Alt</kbd>+<kbd>↓</kbd>) to access persistent filter history (supports single-item removal and clear-all).</li>
+      </ul>
+      <h3>Full-Text Grep (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>) &amp; Optional DLLs</h3>
+      <ul>
+        <li>Uses each project's <code>_hopnote.db</code> (SQLite FTS5) for fast full-text search. Double-click or press <kbd>Enter</kbd> on a match to jump straight to that line.</li>
+        <li>Place 64-bit <code>onigmo.dll</code> or <code>bregonig.dll</code> beside <code>hopnote.exe</code> (or in the configured DLL folder) to enable regex search.</li>
+        <li>Place 64-bit <code>migemo.dll</code> and its dictionary (<code>dict\utf-8\migemo-dict</code>) to enable Migemo romaji incremental search in Grep and the Home search bar.</li>
+      </ul>
+    </section>
+
+    <section id="sec-calendar">
+      <h2>4. Calendar &amp; howm Reminders</h2>
+      <h3>Monthly Calendar &amp; Schedule Planner</h3>
+      <ul>
+        <li>Switch to Monthly Calendar from the toolbar to view notes on each day by title date, howm date, or file timestamp.</li>
+        <li>Toggle between <strong>Show All</strong> and <strong>Schedule Only</strong> in the calendar header. Click <code>+</code> on any day cell (or double-click / right-click) to add a schedule, deadline, TODO, or dated note.</li>
+        <li>Use <strong>Auto-Date</strong> (Project &rarr; Reassign Dates from Note Body...) to scan note titles/bodies and YAML frontmatter dates and update file timestamps in bulk.</li>
+      </ul>
+      <h3>howm Syntax &amp; Reminder Window (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>)</h3>
+      <table>
+        <tr><th>Syntax</th><th>Meaning</th></tr>
+        <tr><td><code>[YYYY-MM-DD]@ text</code></td><td>Schedule / event</td></tr>
+        <tr><td><code>[YYYY-MM-DD]! text</code></td><td>Deadline</td></tr>
+        <tr><td><code>[YYYY-MM-DD]+ text</code></td><td>TODO (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> inserts today's date)</td></tr>
+        <tr><td><code>[YYYY-MM-DD]- text</code> / <code>~</code></td><td>Reminder note / Deferred</td></tr>
+        <tr><td><code>[YYYY-MM-DD]. text</code></td><td>Done (press <kbd>Space</kbd> in Reminder list or right-click chip on Calendar to toggle)</td></tr>
+        <tr><td><code>&gt;&gt;&gt; keyword</code></td><td><kbd>Ctrl</kbd>+Click or <kbd>F3</kbd> to launch Full-Text Grep for that keyword</td></tr>
+      </table>
+    </section>
+
+    <section id="sec-scrap">
+      <h2>5. Clipboard Watch, Sticky Pad &amp; Snippets</h2>
+      <table>
+        <tr><th>Feature</th><th>Trigger / Hotkey</th><th>Behavior</th></tr>
+        <tr><td>Quick Clipboard Scrap</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd> (Global)</td><td>Creates a new note from clipboard contents along with the source window title</td></tr>
+        <tr><td>Clipboard Auto-Watch</td><td><kbd>Shift</kbd>+Click clip button</td><td>Automatically scraps every <kbd>Ctrl</kbd>+<kbd>C</kbd> while enabled</td></tr>
+        <tr><td>Desktop Sticky Pad</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd></td><td>Always-on-top flip pad. Flip with <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd>, save into project with <kbd>Ctrl</kbd>+<kbd>Enter</kbd></td></tr>
+        <tr><td>Snippet Picker</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> (Global)</td><td>Pick and paste templates from <code>snippets/</code> into any app (expands <code>{{date}}</code>, etc.)</td></tr>
+        <tr><td>Syntax Cheatsheet</td><td><kbd>F1</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>H</kbd></td><td>Toggle modeless cheatsheet (works globally while editing in external editors)</td></tr>
+      </table>
+      <p>Global hotkeys can be customized or disabled (<code>NONE</code>) via Settings &rarr; Global Hotkeys or <code>hopnote.ini</code>. By default, closing the window minimizes HopNote to the system tray.</p>
+    </section>
+
+    <section id="sec-media">
+      <h2>6. Images, Attachments &amp; External Tools</h2>
+      <h3>Images &amp; Attachments</h3>
+      <ul>
+        <li>Press <kbd>Ctrl</kbd>+<kbd>V</kbd> in the editor to save a clipboard image as PNG into <code>image/&lt;doc&gt;/</code> and insert it, or drag-and-drop image files directly.</li>
+        <li>Right-click any image to delete only its reference from the note, or delete both the reference and disk file (warns if used by other notes). Clean orphaned files via Project &rarr; Clean Unused Images from Store....</li>
+        <li>Place 64-bit Susie plugins (<code>*.sph</code>) beside the executable, in <code>susie\</code>, or in the configured plugin folder to display PSD / AVIF / PIC / MAG and other formats inline.</li>
+        <li>Drop non-image files (PDF, ZIP, Office docs) or use the Attach button to store them in <code>assets/&lt;doc&gt;/</code> and access them from the bottom attachment bar.</li>
+      </ul>
+      <h3>External Editor, Image Viewer &amp; File Manager</h3>
+      <ul>
+        <li><strong>External Editor</strong>: Press <kbd>Ctrl</kbd>+<kbd>E</kbd> or <kbd>Shift</kbd>+Click an item to open it in your external editor (auto-reloads on save). Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> to create and open directly in the external editor.</li>
+        <li><strong>External Image Viewer</strong>: Configure via Settings &rarr; Set External Image Viewer... (e.g. PICathunder) to open images by clicking them in preview or the bottom strip.</li>
+        <li><strong>External File Manager</strong>: Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> to open the current project folder in your external file manager or Windows Explorer.</li>
+      </ul>
+    </section>
+
+    <section id="sec-project">
+      <h2>7. Projects, Trash &amp; Encrypted Vault</h2>
+      <ul>
+        <li>On first launch, HopNote creates <code>projects/draft/</code> (inbox), <code>projects/memo/</code> (organized), <code>projects/ai/</code> (AI sandbox), and <code>projects/help/</code> (guide). Switch projects from the top-left dropdown.</li>
+        <li>Moving a note to another project automatically moves its <code>image/&lt;doc&gt;/</code> and <code>assets/&lt;doc&gt;/</code> folders as well.</li>
+        <li>Edits and deletions are archived in the <code>revisions</code> table of <code>_hopnote.db</code>. Restore deleted notes from Trash in the left tree, or restore selectively from any external <code>.db</code> backup file.</li>
+        <li><strong>Encrypted Vault Project</strong>: Create via Project &rarr; New Encrypted Vault Project.... Notes are stored in a single encrypted container (<code>_vault.hnv</code>, PBKDF2-HMAC-SHA256 + AES-256-GCM) with zero plaintext files on disk and decrypted in memory only after password entry.</li>
+      </ul>
+    </section>
+
+    <section id="sec-io">
+      <h2>8. Import &amp; Export</h2>
+      <table>
+        <tr><th>Format</th><th>Capabilities</th></tr>
+        <tr><td>Obsidian Vault</td><td>Import via menu or folder drag-and-drop. Handles subfolders, <code>![[image]]</code> embeds, YAML frontmatter tags, and automatic date reassignment</td></tr>
+        <tr><td>TextPack (<code>.textpack</code> / <code>.mdz</code>)</td><td>Export and drag-and-drop import notes with images/attachments in TextBundle v2 format</td></tr>
+        <tr><td>Cosense JSON</td><td>Import and export official Cosense JSON (<code>pages[].title</code> / <code>lines</code>)</td></tr>
+        <tr><td>CSV Bulk Import</td><td>Auto-detects UTF-8 / UTF-16 / Shift_JIS, header or headerless layouts, preserves timestamps, and avoids overwriting duplicate titles</td></tr>
+        <tr><td>Single-File HTML (Mobile / Browser)</td><td>Exports all notes, search, 2-hop links, embedded images, and offline editing into one HTML file; export JSON back to PC to merge changes</td></tr>
+      </table>
+    </section>
+
+    <section id="sec-keys">
+      <h2>9. Shortcuts &amp; CLI Options</h2>
+      <h3>Main Keyboard Shortcuts</h3>
+      <table>
+        <tr><th>Shortcut</th><th>Action</th></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>/</kbd></td><td>Focus search bar (<kbd>Enter</kbd> opens or creates note)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>Open Full-Text Grep window</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td><td>Toggle left tree pane</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd></td><td>New note / New note directly in external editor</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd> / <kbd>Shift</kbd>+Click</td><td>Open in external editor</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>F5</kbd></td><td>Save immediately / Reload project folder</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd></td><td>Navigate back / forward</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Return to Home view</td></tr>
+      </table>
+      <h3>Command-Line Interface (CLI)</h3>
+      <table>
+        <tr><th>Option</th><th>Behavior</th></tr>
+        <tr><td><code>--new [Title]</code> / <code>-n</code></td><td>Create and open a new note in HopNote</td></tr>
+        <tr><td><code>--new-ext [Title]</code> / <code>-ne</code></td><td>Create a new note and open directly in external editor without GUI</td></tr>
+        <tr><td><code>--help</code> / <code>-h</code> / <code>--cheatsheet</code></td><td>Show the modeless syntax cheatsheet window</td></tr>
+        <tr><td><code>-p &lt;project|folder&gt;</code></td><td>Target a specific project (combinable with options above)</td></tr>
+      </table>
+      <pre>hopnote.exe -p memo --new "Meeting Notes"
+hopnote.exe -p draft --new-ext</pre>
+    </section>
+
+    <section id="sec-mcp">
+      <h2>10. AI Integration (MCP) &amp; Files</h2>
+      <h3>MCP Server (<code>mcp_server.py</code>)</h3>
+      <p>Includes a zero-dependency Python 3 Model Context Protocol server so AI clients (Antigravity, Claude Desktop, Cursor, Gemini CLI, etc.) can search, read with 1-hop/2-hop context, and safely update notes with revision backups.</p>
+      <pre>{
+  "mcpServers": {
+    "hopnote": {
+      "command": "python3",
+      "args": ["/path/to/hopnote/mcp_server.py"],
+      "env": {
+        "HOPNOTE_DIR": "/path/to/hopnote",
+        "HOPNOTE_WRITE_PROJECTS": "ai"
+      }
+    }
+  }
+}</pre>
+      <div class="note">Setting <code>HOPNOTE_WRITE_PROJECTS</code> to <code>ai</code> lets the AI read across all projects while restricting writes and restores to <code>projects/ai/</code>.</div>
+      <h3>Files &amp; Configuration</h3>
+      <ul>
+        <li>Configuration: <code>hopnote.ini</code> beside the executable (portable; no registry usage).</li>
+        <li>Data folders: <code>projects/&lt;project&gt;/</code> (each containing <code>_hopnote.db</code>, <code>image/</code>, and <code>assets/</code>).</li>
+        <li>Help files: Keep <code>help_en.html</code> (English UI) and <code>help_ja.html</code> (Japanese UI) beside the executable to open them via Help &rarr; Open Full Help.</li>
+      </ul>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  var searchBox = document.getElementById('searchBox');
+  var statusEl = document.getElementById('searchStatus');
+  var sections = Array.prototype.slice.call(document.querySelectorAll('main section'));
+  var tocLinks = Array.prototype.slice.call(document.querySelectorAll('#toc a'));
+  var themeBtn = document.getElementById('themeBtn');
+
+  var origHtml = sections.map(function (s) { return s.innerHTML; });
+
+  function escapeRegExp(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function highlightNode(node, re) {
+    if (node.nodeType === 3) {
+      var val = node.nodeValue;
+      if (!val || !re.test(val)) return;
+      re.lastIndex = 0;
+      var frag = document.createDocumentFragment();
+      var last = 0, m;
+      while ((m = re.exec(val)) !== null) {
+        if (m.index > last) frag.appendChild(document.createTextNode(val.slice(last, m.index)));
+        var mk = document.createElement('mark');
+        mk.textContent = m[0];
+        frag.appendChild(mk);
+        last = m.index + m[0].length;
+        if (m[0].length === 0) break;
+      }
+      if (last < val.length) frag.appendChild(document.createTextNode(val.slice(last)));
+      node.parentNode.replaceChild(frag, node);
+    } else if (node.nodeType === 1 && node.tagName !== 'SCRIPT' && node.tagName !== 'STYLE' && node.tagName !== 'MARK') {
+      var children = Array.prototype.slice.call(node.childNodes);
+      for (var i = 0; i < children.length; i++) highlightNode(children[i], re);
+    }
+  }
+
+  function applySearch() {
+    var q = (searchBox.value || '').trim();
+    var terms = q ? q.split(/\s+/).filter(Boolean) : [];
+    var hitSections = 0;
+
+    for (var i = 0; i < sections.length; i++) {
+      sections[i].innerHTML = origHtml[i];
+      if (terms.length === 0) {
+        sections[i].classList.remove('hidden');
+        hitSections++;
+        continue;
+      }
+      var text = sections[i].textContent.toLowerCase();
+      var ok = true;
+      for (var t = 0; t < terms.length; t++) {
+        if (text.indexOf(terms[t].toLowerCase()) === -1) { ok = false; break; }
+      }
+      if (ok) {
+        sections[i].classList.remove('hidden');
+        hitSections++;
+        var re = new RegExp('(' + terms.map(escapeRegExp).join('|') + ')', 'gi');
+        highlightNode(sections[i], re);
+      } else {
+        sections[i].classList.add('hidden');
+      }
+    }
+
+    if (terms.length === 0) {
+      statusEl.textContent = '';
+    } else {
+      statusEl.textContent = hitSections + ' / ' + sections.length + ' sections matched';
+    }
+  }
+
+  searchBox.addEventListener('input', applySearch);
+
+  themeBtn.addEventListener('click', function () {
+    document.body.classList.toggle('light');
+  });
+
+  tocLinks.forEach(function (a) {
+    a.addEventListener('click', function () {
+      tocLinks.forEach(function (x) { x.classList.remove('active'); });
+      a.classList.add('active');
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -203,6 +203,7 @@ enum {
     IDM_TBL_ADD_ROW        = 2479,
     IDM_TBL_ADD_COL        = 2480,
     IDM_TBL_PASTE_TSV      = 2481,
+    IDM_HELP_HTML          = 2482,
     IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
@@ -7994,6 +7995,7 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hSet,  MF_STRING, IDM_EXT_STATUS,     TR(L"\u62E1\u5F35\u30D7\u30E9\u30B0\u30A4\u30F3\u30FBDLL \u8AAD\u8FBC\u72B6\u614B\u3092\u78BA\u8A8D...", L"Check Loaded Plugins / DLLs..."));
 
     AppendMenuW(hHelp, MF_STRING, IDM_HELP_KEYS,      TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 (\u30E2\u30FC\u30C9\u30EC\u30B9)(&K)\tF1", L"Syntax Cheatsheet (Modeless)(&K)\tF1"));
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_HTML,      TR(L"\u8A73\u7D30\u30D8\u30EB\u30D7\u3092\u958B\u304F (help_ja.html)(&H)", L"Open Full Help (help_en.html)(&H)"));
     AppendMenuW(hHelp, MF_STRING, IDM_HELP_OPEN_PROJ, TR(L"help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8 (\u30AC\u30A4\u30C9) \u3092\u958B\u304F(&P)", L"Open help Project (Guide)(&P)"));
     AppendMenuW(hHelp, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hHelp, MF_STRING, IDM_HELP_ABOUT,     TR(L"\u30D0\u30FC\u30B8\u30E7\u30F3\u60C5\u5831(&A)...", L"About HopNote(&A)..."));
@@ -9101,6 +9103,32 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_HELP_KEYS:
             show_cheatsheet_window();
             break;
+        case IDM_HELP_HTML: {
+            wchar_t exe_dir[MAX_PATH * 2], path[MAX_PATH * 2];
+            const wchar_t *candidates[3];
+            int i, found = 0;
+            get_exe_dir(exe_dir, MAX_PATH * 2);
+            candidates[0] = g_app.ui_lang ? L"help_en.html" : L"help_ja.html";
+            candidates[1] = g_app.ui_lang ? L"help_ja.html" : L"help_en.html";
+            candidates[2] = L"help.html";
+            for (i = 0; i < 3 && !found; i++) {
+                _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\%ls", exe_dir, candidates[i]);
+                path[MAX_PATH * 2 - 1] = L'\0';
+                if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) { found = 1; break; }
+                _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\..\\%ls", exe_dir, candidates[i]);
+                path[MAX_PATH * 2 - 1] = L'\0';
+                if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) { found = 1; break; }
+            }
+            if (found) {
+                ShellExecuteW(hwnd, L"open", path, NULL, NULL, SW_SHOWNORMAL);
+            } else {
+                MessageBoxW(hwnd,
+                    TR(L"help_ja.html \u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002\n\u5B9F\u884C\u30D5\u30A1\u30A4\u30EB\u3068\u540C\u3058\u30D5\u30A9\u30EB\u30C0\u306B\u914D\u7F6E\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+                       L"help_en.html was not found.\nPlease place it in the same folder as hopnote.exe."),
+                    L"HopNote", MB_OK | MB_ICONINFORMATION);
+            }
+            break;
+        }
         case IDM_HELP_ABOUT: {
             wchar_t msg[512];
             _snwprintf(msg, 511,

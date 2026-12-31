@@ -42,7 +42,7 @@ dist: all
 	@mkdir -p dist
 	@stage=$$(mktemp -d); \
 	trap 'rm -rf "$$stage"' EXIT; \
-	cp $(TARGET) README.md README_en.md mcp_server.py "$$stage/"; \
+	cp $(TARGET) help_ja.html help_en.html README.md README_en.md mcp_server.py "$$stage/"; \
 	rm -f "dist/hopnote-$(VERSION).zip"; \
 	(cd "$$stage" && 7z a -tzip -mx=9 "$(CURDIR)/dist/hopnote-$(VERSION).zip" . >/dev/null); \
 	echo "Created dist/hopnote-$(VERSION).zip"
