@@ -99,6 +99,7 @@ enum {
     IDC_HOWM_MARK_DONE = 1062,
     IDC_HOWM_REFRESH   = 1063,
     IDC_HOWM_STAT      = 1064,
+    IDC_HOWM_TOPMOST   = 1065,
 
     /* Kami Pad (desktop sticky-stack) window controls */
     IDC_PAD_PREV = 1070,
@@ -219,6 +220,7 @@ enum {
     IDM_TBL_ADD_COL        = 2480,
     IDM_TBL_PASTE_TSV      = 2481,
     IDM_HELP_HTML          = 2482,
+    IDM_VIEW_HOME_HOWM     = 2483,
     IDM_CAL_DAY_BASE       = 2500,
     IDM_VIEW_HOWM   = 2055,
     IDM_INSERT_HOWM = 2056,
@@ -331,9 +333,13 @@ typedef struct App {
     HWND        h_howm_wnd;
     HWND        h_howm_list;
     HWND        h_howm_chk;
+    HWND        h_howm_chk_top;
     HWND        h_howm_btn_done;
     HWND        h_howm_btn_ref;
     HWND        h_howm_stat;
+    int         howm_topmost;
+    int         howm_open;
+    int         howm_x, howm_y, howm_w, howm_h;
     HWND        h_help_wnd;
     HWND        h_help_edit;
     WNDPROC     orig_help_edit_proc;
@@ -393,6 +399,12 @@ typedef struct App {
     WNDPROC     orig_pad_edit_proc;
     int         pad_topmost;
     int         pad_minimal;     /* 1=pinned desktop sticky look (hide header buttons) */
+    int         pad_howm_split;  /* 1=split bottom half to show howm reminders */
+    RECT        pad_howm_rc;
+    RECT        pad_howm_all_rc;
+    CsReminder  pad_howm_items[64];
+    int         pad_howm_cnt;
+    int         pad_howm_scroll;
     int         pad_edit_mode;   /* 0=rendered preview, 1=plain text edit */
     int         pad_sort;        /* 0=updated,1=created,2=title,3=links,4=recent */
     int         pad_srch_open;
@@ -439,6 +451,13 @@ typedef struct App {
     wchar_t    *live_text;
 
     /* Layout rects & scroll offsets */
+    RECT        rc_home_howm;
+    RECT        home_howm_item_rc[5];
+    RECT        home_howm_all_rc;
+    RECT        home_howm_hide_rc;
+    CsReminder  home_howm_items[5];
+    int         home_howm_cnt;
+    int         home_howm_show;
     RECT        rc_grid;
     RECT        rc_preview;
     RECT        rc_imgstrip;
@@ -590,18 +609,27 @@ static void load_ini(wchar_t *notes_dir, size_t cap)
     g_app.tray_minimize = GetPrivateProfileIntW(L"hopnote", L"TrayMinimize", 1, ini) ? 1 : 0;
     g_app.search_enter_create = GetPrivateProfileIntW(L"hopnote", L"SearchEnterCreate", 0, ini) ? 1 : 0;
     g_app.pad_topmost = GetPrivateProfileIntW(L"hopnote", L"PadTopmost", 1, ini) ? 1 : 0;
+    g_app.pad_howm_split = GetPrivateProfileIntW(L"hopnote", L"PadHowmSplit", 0, ini) ? 1 : 0;
     g_app.pad_color   = GetPrivateProfileIntW(L"hopnote", L"PadColor", 0, ini);
     if (g_app.pad_color < 0 || g_app.pad_color > 5) g_app.pad_color = 0;
     g_app.pad_alpha   = GetPrivateProfileIntW(L"hopnote", L"PadAlpha", 1, ini);
     if (g_app.pad_alpha < 0 || g_app.pad_alpha > 2) g_app.pad_alpha = 1;
     g_app.pad_sort    = GetPrivateProfileIntW(L"hopnote", L"PadSort", CS_SORT_UPDATED, ini);
-    if (g_app.pad_sort < 0 || g_app.pad_sort > 4) g_app.pad_sort = CS_SORT_UPDATED;
+    if (g_app.pad_sort < 0 || g_app.pad_sort > 5) g_app.pad_sort = CS_SORT_UPDATED;
     g_app.pad_x       = GetPrivateProfileIntW(L"hopnote", L"PadX", -99999, ini);
     g_app.pad_y       = GetPrivateProfileIntW(L"hopnote", L"PadY", -99999, ini);
     g_app.pad_w       = GetPrivateProfileIntW(L"hopnote", L"PadW", 340, ini);
     g_app.pad_h       = GetPrivateProfileIntW(L"hopnote", L"PadH", 380, ini);
     if (g_app.pad_w < 220) g_app.pad_w = 340;
     if (g_app.pad_h < 180) g_app.pad_h = 380;
+    g_app.howm_topmost = GetPrivateProfileIntW(L"hopnote", L"HowmTopmost", 0, ini) ? 1 : 0;
+    g_app.howm_open    = GetPrivateProfileIntW(L"hopnote", L"HowmOpen", 0, ini) ? 1 : 0;
+    g_app.howm_x       = GetPrivateProfileIntW(L"hopnote", L"HowmX", -99999, ini);
+    g_app.howm_y       = GetPrivateProfileIntW(L"hopnote", L"HowmY", -99999, ini);
+    g_app.howm_w       = GetPrivateProfileIntW(L"hopnote", L"HowmW", 780, ini);
+    g_app.howm_h       = GetPrivateProfileIntW(L"hopnote", L"HowmH", 480, ini);
+    if (g_app.howm_w < 360) g_app.howm_w = 780;
+    if (g_app.howm_h < 220) g_app.howm_h = 480;
 
     raw[0] = L'\0';
     GetPrivateProfileStringW(L"hopnote", L"NotesDir", L"", raw, MAX_PATH * 2, ini);
@@ -679,6 +707,7 @@ static void save_ini(void)
     WritePrivateProfileStringW(L"hopnote", L"TrayMinimize", g_app.tray_minimize ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"hopnote", L"SearchEnterCreate", g_app.search_enter_create ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"hopnote", L"PadTopmost",   g_app.pad_topmost   ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"hopnote", L"PadHowmSplit", g_app.pad_howm_split ? L"1" : L"0", ini);
     {
         wchar_t pb[32];
         _snwprintf(pb, 31, L"%d", g_app.pad_color); WritePrivateProfileStringW(L"hopnote", L"PadColor", pb, ini);
@@ -690,6 +719,14 @@ static void save_ini(void)
         }
         _snwprintf(pb, 31, L"%d", g_app.pad_w); WritePrivateProfileStringW(L"hopnote", L"PadW", pb, ini);
         _snwprintf(pb, 31, L"%d", g_app.pad_h); WritePrivateProfileStringW(L"hopnote", L"PadH", pb, ini);
+        WritePrivateProfileStringW(L"hopnote", L"HowmTopmost", g_app.howm_topmost ? L"1" : L"0", ini);
+        WritePrivateProfileStringW(L"hopnote", L"HowmOpen",    g_app.howm_open    ? L"1" : L"0", ini);
+        if (g_app.howm_x > -90000 && g_app.howm_y > -90000) {
+            _snwprintf(pb, 31, L"%d", g_app.howm_x); WritePrivateProfileStringW(L"hopnote", L"HowmX", pb, ini);
+            _snwprintf(pb, 31, L"%d", g_app.howm_y); WritePrivateProfileStringW(L"hopnote", L"HowmY", pb, ini);
+        }
+        _snwprintf(pb, 31, L"%d", g_app.howm_w); WritePrivateProfileStringW(L"hopnote", L"HowmW", pb, ini);
+        _snwprintf(pb, 31, L"%d", g_app.howm_h); WritePrivateProfileStringW(L"hopnote", L"HowmH", pb, ini);
     }
     to_portable_path(exe_dir, g_app.store.notes_dir, rel, MAX_PATH * 2);
     WritePrivateProfileStringW(L"hopnote", L"NotesDir", rel, ini);
@@ -735,6 +772,33 @@ static void reload_ext_plugins(void)
         EnableWindow(g_app.h_grep_regex, ext_regex_backend_name() != NULL);
     if (g_app.h_grep_migemo)
         EnableWindow(g_app.h_grep_migemo, ext_migemo_is_ready());
+}
+
+static void load_project_home_howm(void)
+{
+    wchar_t ini[MAX_PATH * 2], exe_dir[MAX_PATH * 2], key[MAX_PATH * 2];
+    get_ini_path(ini, MAX_PATH * 2);
+    get_exe_dir(exe_dir, MAX_PATH * 2);
+    to_portable_path(exe_dir, g_app.store.notes_dir, key, MAX_PATH * 2);
+    g_app.home_howm_show = GetPrivateProfileIntW(L"howm_home", key, 1, ini) ? 1 : 0;
+}
+
+static void save_project_home_howm(void)
+{
+    wchar_t ini[MAX_PATH * 2], exe_dir[MAX_PATH * 2], key[MAX_PATH * 2];
+    get_ini_path(ini, MAX_PATH * 2);
+    get_exe_dir(exe_dir, MAX_PATH * 2);
+    to_portable_path(exe_dir, g_app.store.notes_dir, key, MAX_PATH * 2);
+    WritePrivateProfileStringW(L"howm_home", key, g_app.home_howm_show ? L"1" : L"0", ini);
+}
+
+static void refresh_home_howm(void)
+{
+    g_app.home_howm_cnt = cs_store_collect_reminders(&g_app.store, 0, g_app.home_howm_items, 5);
+    g_app.pad_howm_cnt  = cs_store_collect_reminders(&g_app.store, 0, g_app.pad_howm_items, 64);
+    if (g_app.pad_howm_scroll < 0) g_app.pad_howm_scroll = 0;
+    if (g_app.h_pad_wnd && IsWindowVisible(g_app.h_pad_wnd) && g_app.pad_howm_split)
+        InvalidateRect(g_app.h_pad_wnd, &g_app.pad_howm_rc, FALSE);
 }
 
 /* -------------------------------------------------------------------------
@@ -946,6 +1010,7 @@ static void switch_project(const wchar_t *dir)
         g_app.dirty = 0;
         add_project_entry(norm);
         refresh_project_combo();
+        load_project_home_howm();
         show_home();
         if (g_app.h_grep_wnd && IsWindowVisible(g_app.h_grep_wnd))
             grep_run_search();
@@ -971,6 +1036,7 @@ static void switch_project(const wchar_t *dir)
     g_app.dirty = 0;
     add_project_entry(norm);
     refresh_project_combo();
+    load_project_home_howm();
     save_ini();
     show_home();
     if (g_app.h_grep_wnd && IsWindowVisible(g_app.h_grep_wnd))
@@ -2199,8 +2265,10 @@ static void howm_layout(HWND hwnd)
     ch = rc.bottom - rc.top;
     MoveWindow(g_app.h_howm_chk,      8, 10, 128, 20, TRUE);
     MoveWindow(g_app.h_howm_btn_done, 142, 7, 118, 24, TRUE);
-    MoveWindow(g_app.h_howm_btn_ref,  266, 7, 64, 24, TRUE);
-    MoveWindow(g_app.h_howm_stat,     cw - 210 > 336 ? cw - 210 : 336, 11, 202, 18, TRUE);
+    MoveWindow(g_app.h_howm_btn_ref,  266, 7, 56, 24, TRUE);
+    if (g_app.h_howm_chk_top)
+        MoveWindow(g_app.h_howm_chk_top, 328, 10, 74, 20, TRUE);
+    MoveWindow(g_app.h_howm_stat,     cw - 200 > 406 ? cw - 200 : 406, 11, 192, 18, TRUE);
     MoveWindow(g_app.h_howm_list,     8, 38, cw - 16, ch - 46, TRUE);
     lw = cw - 16 - 68 - 160 - 160 - 24;
     if (lw < 140) lw = 140;
@@ -2213,14 +2281,34 @@ static LRESULT CALLBACK howm_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_SIZE:
         howm_layout(hwnd);
         return 0;
+    case WM_EXITSIZEMOVE: {
+        RECT wr;
+        if (GetWindowRect(hwnd, &wr)) {
+            g_app.howm_x = wr.left;
+            g_app.howm_y = wr.top;
+            g_app.howm_w = wr.right - wr.left;
+            g_app.howm_h = wr.bottom - wr.top;
+            save_ini();
+        }
+        return 0;
+    }
     case WM_COMMAND:
         if (LOWORD(wParam) == IDC_HOWM_DONE_CHK || LOWORD(wParam) == IDC_HOWM_REFRESH) {
             flush_current_page();
             howm_refresh();
             return 0;
         }
+        if (LOWORD(wParam) == IDC_HOWM_TOPMOST) {
+            g_app.howm_topmost = (SendMessageW(g_app.h_howm_chk_top, BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
+            SetWindowPos(hwnd, g_app.howm_topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
+                         0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            save_ini();
+            return 0;
+        }
         if (LOWORD(wParam) == IDC_HOWM_MARK_DONE) {
             howm_mark_selected_done();
+            refresh_home_howm();
+            if (g_app.on_home) { layout_controls(); InvalidateRect(g_app.hwnd, NULL, FALSE); }
             return 0;
         }
         break;
@@ -2234,6 +2322,8 @@ static LRESULT CALLBACK howm_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             if (nm->code == LVN_KEYDOWN) {
                 NMLVKEYDOWN *kd = (NMLVKEYDOWN *)lParam;
                 if (kd->wVKey == VK_ESCAPE) {
+                    g_app.howm_open = 0;
+                    save_ini();
                     ShowWindow(hwnd, SW_HIDE);
                     SetForegroundWindow(g_app.hwnd);
                     return 0;
@@ -2244,6 +2334,8 @@ static LRESULT CALLBACK howm_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 }
                 if (kd->wVKey == VK_SPACE) {
                     howm_mark_selected_done();
+                    refresh_home_howm();
+                    if (g_app.on_home) { layout_controls(); InvalidateRect(g_app.hwnd, NULL, FALSE); }
                     return 0;
                 }
             }
@@ -2251,6 +2343,8 @@ static LRESULT CALLBACK howm_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         break;
     }
     case WM_CLOSE:
+        g_app.howm_open = 0;
+        save_ini();
         ShowWindow(hwnd, SW_HIDE);
         return 0;
     }
@@ -2281,15 +2375,20 @@ static void show_howm_window(void)
         RECT rc;
         LVCOLUMNW col;
         int wx = 180, wy = 140;
-        if (GetWindowRect(g_app.hwnd, &rc)) {
+        int ww = g_app.howm_w >= 360 ? g_app.howm_w : 780;
+        int wh = g_app.howm_h >= 220 ? g_app.howm_h : 480;
+        if (g_app.howm_x > -90000 && g_app.howm_y > -90000) {
+            wx = g_app.howm_x;
+            wy = g_app.howm_y;
+        } else if (GetWindowRect(g_app.hwnd, &rc)) {
             wx = rc.left + 90;
             wy = rc.top + 80;
         }
         g_app.h_howm_wnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW, L"HopNoteHowmClass",
+            WS_EX_TOOLWINDOW | (g_app.howm_topmost ? WS_EX_TOPMOST : 0), L"HopNoteHowmClass",
             L"HopNote \u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0) [Ctrl+Shift+T]",
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            wx, wy, 780, 480, g_app.hwnd, NULL, hi, NULL);
+            wx, wy, ww, wh, NULL, NULL, hi, NULL);
         if (!g_app.h_howm_wnd) return;
 
         g_app.h_howm_chk = CreateWindowW(L"BUTTON", L"\u5B8C\u4E86\u6E08\u307F(.)\u3082\u8868\u793A",
@@ -2301,6 +2400,10 @@ static void show_howm_window(void)
         g_app.h_howm_btn_ref = CreateWindowW(L"BUTTON", L"\u66F4\u65B0",
                                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                              0, 0, 0, 0, g_app.h_howm_wnd, (HMENU)IDC_HOWM_REFRESH, hi, NULL);
+        g_app.h_howm_chk_top = CreateWindowW(L"BUTTON", TR(L"\u6700\u524D\u9762", L"Pin Top"),
+                                             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                                             0, 0, 0, 0, g_app.h_howm_wnd, (HMENU)IDC_HOWM_TOPMOST, hi, NULL);
+        SendMessageW(g_app.h_howm_chk_top, BM_SETCHECK, g_app.howm_topmost ? BST_CHECKED : BST_UNCHECKED, 0);
         g_app.h_howm_stat = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_RIGHT,
                                           0, 0, 0, 0, g_app.h_howm_wnd, (HMENU)IDC_HOWM_STAT, hi, NULL);
         g_app.h_howm_list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
@@ -2322,11 +2425,16 @@ static void show_howm_window(void)
         SendMessageW(g_app.h_howm_chk,      WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_howm_btn_done, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_howm_btn_ref,  WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_howm_chk_top,  WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_howm_stat,     WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_howm_list,     WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         howm_layout(g_app.h_howm_wnd);
     }
 
+    if (!g_app.howm_open) {
+        g_app.howm_open = 1;
+        save_ini();
+    }
     howm_refresh();
     ShowWindow(g_app.h_howm_wnd, SW_SHOW);
     SetForegroundWindow(g_app.h_howm_wnd);
@@ -3872,7 +3980,40 @@ static void pad_refresh_order(void)
         g_app.pad_order_cnt = 0;
         return;
     }
-    g_app.pad_order_cnt = cs_store_query(&g_app.store, g_app.pad_query, g_app.pad_sort, g_app.pad_order, n > 0 ? n : 1);
+    if (g_app.pad_sort == 5) {
+        /* howm reminder priority order (deduplicated by page, filtered by pad_query if set) */
+        CsReminder *rems = (CsReminder *)malloc(MAX_HOWM_ITEMS * sizeof(CsReminder));
+        int *qmatch = NULL;
+        int qcnt = 0;
+        g_app.pad_order_cnt = 0;
+        if (g_app.pad_query[0] && n > 0) {
+            qmatch = (int *)malloc((size_t)n * sizeof(int));
+            if (qmatch)
+                qcnt = cs_store_query(&g_app.store, g_app.pad_query, CS_SORT_UPDATED, qmatch, n);
+        }
+        if (rems) {
+            int rcnt = cs_store_collect_reminders(&g_app.store, 0, rems, MAX_HOWM_ITEMS);
+            int i, j;
+            for (i = 0; i < rcnt && g_app.pad_order_cnt < n; i++) {
+                int pidx = rems[i].page_idx;
+                int dup = 0;
+                if (pidx < 0 || pidx >= n) continue;
+                if (qmatch) {
+                    int ok = 0;
+                    for (j = 0; j < qcnt; j++) { if (qmatch[j] == pidx) { ok = 1; break; } }
+                    if (!ok) continue;
+                }
+                for (j = 0; j < g_app.pad_order_cnt; j++) {
+                    if (g_app.pad_order[j] == pidx) { dup = 1; break; }
+                }
+                if (!dup) g_app.pad_order[g_app.pad_order_cnt++] = pidx;
+            }
+            free(rems);
+        }
+        free(qmatch);
+    } else {
+        g_app.pad_order_cnt = cs_store_query(&g_app.store, g_app.pad_query, g_app.pad_sort, g_app.pad_order, n > 0 ? n : 1);
+    }
     if (g_app.pad_pos >= g_app.pad_order_cnt) g_app.pad_pos = g_app.pad_order_cnt > 0 ? g_app.pad_order_cnt - 1 : 0;
     if (g_app.h_pad_wnd && IsWindowVisible(g_app.h_pad_wnd) && !g_app.pad_is_new)
         pad_load_current();
@@ -3898,6 +4039,14 @@ static void pad_save_and_drop(int start_new_after)
         int idx;
         GetLocalTime(&st);
         while (*p == L' ' || *p == L'\t' || *p == L'\r' || *p == L'\n') p++;
+        if (*p == L'#') {
+            const wchar_t *hp = p;
+            while (*hp == L'#') hp++;
+            if (*hp == L' ' || *hp == L'\t') {
+                while (*hp == L' ' || *hp == L'\t') hp++;
+                p = hp;
+            }
+        }
         while (*p && *p != L'\r' && *p != L'\n' && o < 64) {
             wchar_t c = *p++;
             if (c == L'\\' || c == L'/' || c == L':' || c == L'*' || c == L'?' ||
@@ -3911,21 +4060,73 @@ static void pad_save_and_drop(int start_new_after)
                        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             title[CS_MAX_TITLE - 1] = L'\0';
         }
-        idx = cs_store_create_or_open(&g_app.store, title, txt);
-        if (idx >= 0) {
-            cs_store_save_page(&g_app.store, idx, txt);
-            db_cache_record_save(&g_app.db, &g_app.store.pages[idx], NULL);
-            refresh_query();
-            refresh_tree();
-            pad_refresh_order();
-            if (start_new_after) {
-                g_app.pad_is_new = 1;
-                pad_load_current();
-                SetWindowTextW(g_app.h_pad_stat, L"\u653E\u308A\u8FBC\u307F\u307E\u3057\u305F!");
+        {
+            int existing = cs_store_find(&g_app.store, title);
+            if (existing >= 0 && existing < g_app.store.count) {
+                /* Append to existing page with separator & timestamp instead of overwriting */
+                const wchar_t *old_b = g_app.store.pages[existing].body ? g_app.store.pages[existing].body : L"";
+                const wchar_t *rest = txt;
+                wchar_t sep[64];
+                size_t olen = wcslen(old_b), slen, rlen;
+                wchar_t *merged;
+                while (*rest == L' ' || *rest == L'\t' || *rest == L'\r' || *rest == L'\n') rest++;
+                while (*rest && *rest != L'\r' && *rest != L'\n') rest++;
+                while (*rest == L'\r' || *rest == L'\n') rest++;
+                if (!*rest) rest = txt;
+                _snwprintf(sep, 63, L"\r\n\r\n---\r\n> %04d-%02d-%02d %02d:%02d\r\n",
+                           st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+                sep[63] = L'\0';
+                slen = wcslen(sep);
+                rlen = wcslen(rest);
+                merged = (wchar_t *)malloc((olen + slen + rlen + 4) * sizeof(wchar_t));
+                if (merged) {
+                    wchar_t *old_copy = _wcsdup(old_b);
+                    memcpy(merged, old_b, olen * sizeof(wchar_t));
+                    memcpy(merged + olen, sep, slen * sizeof(wchar_t));
+                    memcpy(merged + olen + slen, rest, (rlen + 1) * sizeof(wchar_t));
+                    cs_store_save_page(&g_app.store, existing, merged);
+                    if (!g_app.store.is_vault)
+                        db_cache_record_save(&g_app.db, &g_app.store.pages[existing], old_copy);
+                    free(old_copy);
+                    free(merged);
+                    if (!g_app.on_home && g_app.cur_page == existing)
+                        open_page_by_index(existing, 0);
+                    refresh_query();
+                    refresh_tree();
+                    pad_refresh_order();
+                    if (start_new_after) {
+                        g_app.pad_is_new = 1;
+                        pad_load_current();
+                        SetWindowTextW(g_app.h_pad_stat, TR(L"\u65E2\u5B58\u30DA\u30FC\u30B8\u306B\u8FFD\u8A18\u3057\u307E\u3057\u305F!", L"Appended to existing!"));
+                    } else {
+                        int k;
+                        g_app.pad_is_new = 0;
+                        g_app.pad_pos = 0;
+                        for (k = 0; k < g_app.pad_order_cnt; k++) {
+                            if (g_app.pad_order[k] == existing) { g_app.pad_pos = k; break; }
+                        }
+                        pad_load_current();
+                    }
+                }
             } else {
-                g_app.pad_is_new = 0;
-                g_app.pad_pos = 0;
-                pad_load_current();
+                idx = cs_store_create_or_open(&g_app.store, title, txt);
+                if (idx >= 0) {
+                    cs_store_save_page(&g_app.store, idx, txt);
+                    if (!g_app.store.is_vault)
+                        db_cache_record_save(&g_app.db, &g_app.store.pages[idx], NULL);
+                    refresh_query();
+                    refresh_tree();
+                    pad_refresh_order();
+                    if (start_new_after) {
+                        g_app.pad_is_new = 1;
+                        pad_load_current();
+                        SetWindowTextW(g_app.h_pad_stat, L"\u653E\u308A\u8FBC\u307F\u307E\u3057\u305F!");
+                    } else {
+                        g_app.pad_is_new = 0;
+                        g_app.pad_pos = 0;
+                        pad_load_current();
+                    }
+                }
             }
         }
     } else if (g_app.pad_order && g_app.pad_pos >= 0 && g_app.pad_pos < g_app.pad_order_cnt) {
@@ -3945,9 +4146,88 @@ static void pad_save_and_drop(int start_new_after)
     free(txt);
 }
 
+static void pad_insert_howm_kind(wchar_t kind)
+{
+    SYSTEMTIME st;
+    wchar_t buf[32];
+    int switched = 0;
+    if (!g_app.h_pad_edit) return;
+    if (!g_app.pad_edit_mode) {
+        g_app.pad_edit_mode = 1;
+        pad_layout(g_app.h_pad_wnd);
+        InvalidateRect(g_app.h_pad_wnd, NULL, TRUE);
+        if (g_app.h_pad_top) InvalidateRect(g_app.h_pad_top, NULL, FALSE);
+        switched = 1;
+    }
+    GetLocalTime(&st);
+    _snwprintf(buf, 31, L"[%04d-%02d-%02d]%lc ", st.wYear, st.wMonth, st.wDay, kind);
+    buf[31] = L'\0';
+    SetFocus(g_app.h_pad_edit);
+    if (switched) {
+        int len = GetWindowTextLengthW(g_app.h_pad_edit);
+        SendMessageW(g_app.h_pad_edit, EM_SETSEL, (WPARAM)len, (LPARAM)len);
+        if (len > 0) {
+            wchar_t tail[4] = L"";
+            wchar_t *tmp = (wchar_t *)malloc((size_t)(len + 2) * sizeof(wchar_t));
+            if (tmp) {
+                GetWindowTextW(g_app.h_pad_edit, tmp, len + 1);
+                if (tmp[len - 1] != L'\n' && tmp[len - 1] != L'\r')
+                    wcscpy(tail, L"\r\n");
+                free(tmp);
+            }
+            if (tail[0]) SendMessageW(g_app.h_pad_edit, EM_REPLACESEL, TRUE, (LPARAM)tail);
+        }
+    }
+    SendMessageW(g_app.h_pad_edit, EM_REPLACESEL, TRUE, (LPARAM)buf);
+}
+
+static void pad_update_title_tooltip(HWND hwnd)
+{
+    TOOLINFOW ti;
+    RECT rc, tr;
+    wchar_t tbuf[CS_MAX_TITLE] = L"";
+    if (!g_app.h_pad_tt || !IsWindow(g_app.h_pad_tt) || !hwnd || !IsWindow(hwnd)) return;
+    GetClientRect(hwnd, &rc);
+    SetRectEmpty(&tr);
+    if (!g_app.pad_edit_mode && !g_app.pad_is_new && g_app.pad_order &&
+        g_app.pad_pos >= 0 && g_app.pad_pos < g_app.pad_order_cnt) {
+        int pidx = g_app.pad_order[g_app.pad_pos];
+        if (pidx >= 0 && pidx < g_app.store.count && g_app.store.pages[pidx].title[0]) {
+            int hdr_h = g_app.pad_minimal ? 26 : 42;
+            int srch_h = (!g_app.pad_minimal && g_app.pad_srch_open) ? 26 : 0;
+            int r_top = hdr_h + srch_h + 2;
+            int r_bot = rc.bottom - 10;
+            int ty = r_top + 16 - g_app.pad_scroll;
+            int ttop = ty < r_top ? r_top : ty;
+            int tbot = (ty + 36) > r_bot ? r_bot : (ty + 36);
+            if (tbot > ttop && rc.right > 32) {
+                SetRect(&tr, 16, ttop, rc.right - 16, tbot);
+                wcsncpy(tbuf, g_app.store.pages[pidx].title, CS_MAX_TITLE - 1);
+                tbuf[CS_MAX_TITLE - 1] = L'\0';
+            }
+        }
+    }
+    memset(&ti, 0, sizeof(ti));
+    ti.cbSize = sizeof(ti);
+    ti.hwnd = hwnd;
+    ti.uId = 9001;
+    ti.rect = tr;
+    ti.lpszText = tbuf;
+    SendMessageW(g_app.h_pad_tt, TTM_NEWTOOLRECTW, 0, (LPARAM)&ti);
+    SendMessageW(g_app.h_pad_tt, TTM_UPDATETIPTEXTW, 0, (LPARAM)&ti);
+}
+
 static LRESULT CALLBACK pad_edit_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     if (msg == WM_KEYDOWN) {
+        if ((GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000) && wParam == 'D') {
+            pad_insert_howm_kind(L'+');
+            return 0;
+        }
+        if ((GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000) && wParam == 'T') {
+            show_howm_window();
+            return 0;
+        }
         if ((GetKeyState(VK_CONTROL) & 0x8000) && wParam == VK_RETURN) {
             pad_save_and_drop(1);
             return 0;
@@ -4094,11 +4374,26 @@ static void pad_layout(HWND hwnd)
                    right_x - stat_x > 24 ? right_x - stat_x : 24, 18, TRUE);
     }
     ShowWindow(g_app.h_pad_edit, g_app.pad_edit_mode ? SW_SHOW : SW_HIDE);
-    if (g_app.pad_edit_mode) {
-        MoveWindow(g_app.h_pad_edit, 8, body_top + 2,
-                   cw - 16 > 40 ? cw - 16 : 40,
-                   ch - body_top - 14 > 40 ? ch - body_top - 14 : 40, TRUE);
+    {
+        int body_bot = ch - 10;
+        if (g_app.pad_howm_split && (body_bot - body_top) > 130) {
+            int split_h = (body_bot - body_top) * 44 / 100;
+            int split_y;
+            if (split_h < 76) split_h = 76;
+            if (split_h > (body_bot - body_top) - 56) split_h = (body_bot - body_top) - 56;
+            split_y = body_bot - split_h;
+            SetRect(&g_app.pad_howm_rc, 6, split_y + 1, cw - 4, body_bot);
+            body_bot = split_y - 2;
+        } else {
+            SetRectEmpty(&g_app.pad_howm_rc);
+        }
+        if (g_app.pad_edit_mode) {
+            MoveWindow(g_app.h_pad_edit, 8, body_top + 2,
+                       cw - 16 > 40 ? cw - 16 : 40,
+                       body_bot - body_top - 4 > 40 ? body_bot - body_top - 4 : 40, TRUE);
+        }
     }
+    pad_update_title_tooltip(hwnd);
 }
 
 static void pad_draw_pushpin(HDC hdc, int cx, int cy, int pinned)
@@ -4600,6 +4895,7 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 if (rel < 0) rel = 0;
                 if (rel > track_h - thumb_h) rel = track_h - thumb_h;
                 g_app.pad_scroll = (int)((int64_t)rel * max_s / (track_h - thumb_h));
+                pad_update_title_tooltip(hwnd);
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             g_app.pad_sb_drag = 1;
@@ -4623,6 +4919,7 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 if (ns > max_s) ns = max_s;
                 if (ns != g_app.pad_scroll) {
                     g_app.pad_scroll = ns;
+                    pad_update_title_tooltip(hwnd);
                     InvalidateRect(hwnd, NULL, FALSE);
                 }
             }
@@ -4644,6 +4941,37 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         GetClientRect(hwnd, &rc);
         if (y < 22 && x >= (rc.right / 2) - 12 && x <= (rc.right / 2) + 12) {
             SendMessageW(hwnd, WM_COMMAND, IDC_PAD_TOP, 0);
+            return 0;
+        }
+        if (!IsRectEmpty(&g_app.pad_howm_rc) && PtInRect(&g_app.pad_howm_rc, (POINT){ x, y })) {
+            POINT pt = { x, y };
+            if (PtInRect(&g_app.pad_howm_all_rc, pt)) {
+                show_howm_window();
+                return 0;
+            }
+            if (y >= g_app.pad_howm_rc.top + 22) {
+                int row = (y - (g_app.pad_howm_rc.top + 22) + g_app.pad_howm_scroll) / 20;
+                if (row >= 0 && row < g_app.pad_howm_cnt) {
+                    int target_pidx = g_app.pad_howm_items[row].page_idx;
+                    int k, found = -1;
+                    for (k = 0; k < g_app.pad_order_cnt; k++) {
+                        if (g_app.pad_order[k] == target_pidx) { found = k; break; }
+                    }
+                    if (found < 0 && g_app.pad_query[0]) {
+                        g_app.pad_query[0] = L'\0';
+                        if (g_app.h_pad_srch_edit) SetWindowTextW(g_app.h_pad_srch_edit, L"");
+                        pad_refresh_order();
+                        for (k = 0; k < g_app.pad_order_cnt; k++) {
+                            if (g_app.pad_order[k] == target_pidx) { found = k; break; }
+                        }
+                    }
+                    if (found >= 0) {
+                        g_app.pad_is_new = 0;
+                        g_app.pad_pos = found;
+                        pad_load_current();
+                    }
+                }
+            }
             return 0;
         }
         if (!g_app.pad_edit_mode) {
@@ -4677,7 +5005,8 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_LBUTTONDBLCLK: {
         int y = (short)HIWORD(lParam);
         int hdr_h = g_app.pad_minimal ? 26 : 42;
-        if (y >= hdr_h && !g_app.pad_edit_mode) {
+        if (y >= hdr_h && !g_app.pad_edit_mode &&
+            (IsRectEmpty(&g_app.pad_howm_rc) || y < g_app.pad_howm_rc.top)) {
             g_app.pad_edit_mode = 1;
             pad_layout(hwnd);
             SetFocus(g_app.h_pad_edit);
@@ -4686,24 +5015,42 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         }
         break;
     }
-    case WM_MOUSEWHEEL:
+    case WM_MOUSEWHEEL: {
+        int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+        POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+        ScreenToClient(hwnd, &pt);
+        if (!IsRectEmpty(&g_app.pad_howm_rc) && PtInRect(&g_app.pad_howm_rc, pt)) {
+            int list_h = (g_app.pad_howm_rc.bottom - g_app.pad_howm_rc.top) - 22;
+            int content_h = g_app.pad_howm_cnt * 20;
+            int max_s = content_h - list_h;
+            if (max_s < 0) max_s = 0;
+            g_app.pad_howm_scroll -= (delta / 120) * 20;
+            if (g_app.pad_howm_scroll < 0) g_app.pad_howm_scroll = 0;
+            if (g_app.pad_howm_scroll > max_s) g_app.pad_howm_scroll = max_s;
+            InvalidateRect(hwnd, &g_app.pad_howm_rc, FALSE);
+            return 0;
+        }
         if (!g_app.pad_edit_mode) {
-            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             RECT rc;
             int hdr_h = g_app.pad_minimal ? 26 : 42;
+            int srch_h = (!g_app.pad_minimal && g_app.pad_srch_open) ? 26 : 0;
+            int body_bot;
             int view_h, max_s;
             GetClientRect(hwnd, &rc);
-            view_h = (rc.bottom - rc.top) - hdr_h - 10;
+            body_bot = IsRectEmpty(&g_app.pad_howm_rc) ? (rc.bottom - 10) : (g_app.pad_howm_rc.top - 3);
+            view_h = body_bot - (hdr_h + srch_h + 2);
             if (view_h < 40) view_h = 40;
             max_s = g_app.pad_content_h - view_h;
             if (max_s < 0) max_s = 0;
             g_app.pad_scroll -= (delta / 120) * 48;
             if (g_app.pad_scroll < 0) g_app.pad_scroll = 0;
             if (g_app.pad_scroll > max_s) g_app.pad_scroll = max_s;
+            pad_update_title_tooltip(hwnd);
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
         break;
+    }
     case WM_KEYDOWN:
         if (!g_app.pad_edit_mode) {
             if (wParam == VK_LEFT)  { SendMessageW(hwnd, WM_COMMAND, IDC_PAD_PREV, 0); return 0; }
@@ -4713,6 +5060,14 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 pad_layout(hwnd);
                 SetFocus(g_app.h_pad_edit);
                 InvalidateRect(hwnd, NULL, TRUE);
+                return 0;
+            }
+            if (wParam == 'D' && (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000)) {
+                pad_insert_howm_kind(L'+');
+                return 0;
+            }
+            if (wParam == 'T' && (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000)) {
+                show_howm_window();
                 return 0;
             }
             if (wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000)) {
@@ -4740,6 +5095,7 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_NCRBUTTONUP:
     case WM_RBUTTONUP: {
         HMENU hm = CreatePopupMenu();
+        HMENU hHowm = CreatePopupMenu();
         HMENU hProj = CreatePopupMenu();
         HMENU hCol = CreatePopupMenu();
         HMENU hAlp = CreatePopupMenu();
@@ -4759,12 +5115,13 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             TR(L"\u5C11\u3057\u900F\u904E (93%)", L"Slightly Transparent (93%)"),
             TR(L"\u534A\u900F\u660E (82%)", L"Translucent (82%)")
         };
-        const wchar_t *snames[5] = {
+        const wchar_t *snames[6] = {
             TR(L"\u66F4\u65B0\u65E5\u9806 (\u76F4\u8FD1\u7DE8\u96C6)", L"Updated (Most Recent)"),
             TR(L"\u4F5C\u6210\u65E5\u9806", L"Created"),
             TR(L"\u30BF\u30A4\u30C8\u30EB\u9806", L"Title"),
             TR(L"\u30EA\u30F3\u30AF\u6570\u9806", L"Links"),
-            TR(L"\u6700\u8FD1\u898B\u305F\u9806", L"Recently Viewed")
+            TR(L"\u6700\u8FD1\u898B\u305F\u9806", L"Recently Viewed"),
+            TR(L"\u4E88\u5B9A\u30FBTODO (howm) \u9806", L"Reminders (howm)")
         };
         for (i = 0; i < g_app.proj_cnt && i < 64; i++)
             AppendMenuW(hProj, MF_STRING | (g_app.cur_proj == i ? MF_CHECKED : 0), (UINT_PTR)(400 + i), g_app.projects[i].name);
@@ -4772,13 +5129,23 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             AppendMenuW(hCol, MF_STRING | (g_app.pad_color == i ? MF_CHECKED : 0), (UINT_PTR)(200 + i), cnames[i]);
         for (i = 0; i < 3; i++)
             AppendMenuW(hAlp, MF_STRING | (g_app.pad_alpha == i ? MF_CHECKED : 0), (UINT_PTR)(210 + i), anames[i]);
-        for (i = 0; i < 5; i++)
+        for (i = 0; i < 6; i++)
             AppendMenuW(hSort, MF_STRING | (g_app.pad_sort == i ? MF_CHECKED : 0), (UINT_PTR)(220 + i), snames[i]);
+
+        AppendMenuW(hHowm, MF_STRING, 301, TR(L"[+ TODO]  \u6642\u9593\u3067\u3058\u308F\u3058\u308F\u6D6E\u4E0A (Ctrl+Shift+D)", L"[+ TODO]  Gradually rises (Ctrl+Shift+D)"));
+        AppendMenuW(hHowm, MF_STRING, 302, TR(L"[! \u7DE0\u5207]  \u671F\u65E5\u304C\u8FD1\u3065\u304F\u3068\u6025\u6D6E\u4E0A", L"[! Deadline]  Rises sharply near due date"));
+        AppendMenuW(hHowm, MF_STRING, 303, TR(L"[@ \u4E88\u5B9A]  \u5F53\u65E5\u306B\u5411\u3051\u3066\u6D6E\u4E0A", L"[@ Schedule]  Rises toward event day"));
+        AppendMenuW(hHowm, MF_STRING, 304, TR(L"[- \u899A\u66F8]  \u6642\u9593\u3067\u81EA\u7136\u306B\u6C88\u3080", L"[- Note]  Sinks over time"));
+        AppendMenuW(hHowm, MF_STRING, 305, TR(L"[~ \u4FDD\u7559]  \u305F\u307E\u306B\u6D6E\u304D\u6C88\u307F", L"[~ Defer]  Periodically surfaces"));
+        AppendMenuW(hHowm, MF_STRING, 306, TR(L"[. \u5B8C\u4E86]  \u5B8C\u4E86\u6E08\u307F\u306B\u3059\u308B", L"[. Done]  Mark as done"));
+        AppendMenuW(hHowm, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(hHowm, MF_STRING, 307, TR(L"\u4E88\u5B9A\u30FBTODO \u4E00\u89A7\u3092\u958B\u304F (Ctrl+Shift+T)", L"Open Schedule / TODO List (Ctrl+Shift+T)"));
 
         AppendMenuW(hm, MF_STRING, 10, g_app.pad_edit_mode
                     ? TR(L"\u4FDD\u5B58\u3057\u3066\u30EC\u30F3\u30C0\u30EA\u30F3\u30B0\u8868\u793A\u3078", L"Save & Switch to Rendered View")
                     : TR(L"\u7DE8\u96C6\u30E2\u30FC\u30C9\u3078\u5207\u66FF", L"Switch to Edit Mode"));
         AppendMenuW(hm, MF_STRING, 11, TR(L"\u65B0\u3057\u3044\u767D\u7D19\u306E\u4ED8\u7B8B", L"New Blank Sticky"));
+        AppendMenuW(hm, MF_POPUP, (UINT_PTR)hHowm, TR(L"\u30EA\u30DE\u30A4\u30F3\u30C0\u633F\u5165 (howm)", L"Insert Reminder (howm)"));
         AppendMenuW(hm, MF_STRING, 12, TR(L"\u30E1\u30E2\u3092\u691C\u7D22 (Ctrl+F)", L"Search Notes (Ctrl+F)"));
         AppendMenuW(hm, MF_POPUP, (UINT_PTR)hProj, TR(L"\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u5207\u66FF", L"Switch Project"));
         AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
@@ -4790,6 +5157,8 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     TR(L"\u6700\u524D\u9762\u306B\u30D4\u30F3\u7559\u3081", L"Pin Always on Top"));
         AppendMenuW(hm, MF_STRING | (g_app.pad_minimal ? MF_CHECKED : 0), 14,
                     TR(L"\u8CBC\u308A\u4ED8\u3051\u8868\u793A (\u30DC\u30BF\u30F3\u975E\u8868\u793A)", L"Minimal Pinned View (Hide Buttons)"));
+        AppendMenuW(hm, MF_STRING | (g_app.pad_howm_split ? MF_CHECKED : 0), 16,
+                    TR(L"\u4E0B\u534A\u5206\u306B\u4E88\u5B9A\u30FBTODO(howm)\u3092\u5E38\u6642\u8868\u793A", L"Split Bottom: howm Reminders"));
         AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
         AppendMenuW(hm, MF_STRING, 15, TR(L"\u7D19\u675F\u4ED8\u7B8B\u3092\u9589\u3058\u308B", L"Close Sticky Pad"));
 
@@ -4804,16 +5173,31 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         else if (cmd == 12) SendMessageW(hwnd, WM_COMMAND, IDC_PAD_SRCH_BTN, 0);
         else if (cmd == 13) SendMessageW(hwnd, WM_COMMAND, IDC_PAD_TOP, 0);
         else if (cmd == 14) { g_app.pad_minimal = !g_app.pad_minimal; pad_layout(hwnd); InvalidateRect(hwnd, NULL, TRUE); }
+        else if (cmd == 16) {
+            g_app.pad_howm_split = !g_app.pad_howm_split;
+            g_app.pad_howm_scroll = 0;
+            refresh_home_howm();
+            save_ini();
+            pad_layout(hwnd);
+            InvalidateRect(hwnd, NULL, TRUE);
+        }
         else if (cmd == 15) ShowWindow(hwnd, SW_HIDE);
         else if (cmd >= 200 && cmd < 206) { g_app.pad_color = cmd - 200; pad_apply_style(hwnd); save_ini(); }
         else if (cmd >= 210 && cmd < 213) { g_app.pad_alpha = cmd - 210; pad_apply_style(hwnd); save_ini(); }
-        else if (cmd >= 220 && cmd < 225) {
+        else if (cmd >= 220 && cmd < 226) {
             g_app.pad_sort = cmd - 220;
             g_app.pad_is_new = 0;
             g_app.pad_pos = 0;
             save_ini();
             pad_refresh_order();
-            if (g_app.pad_order_cnt > 0) pad_load_current();
+            pad_load_current();
+        } else if (cmd == 301) { pad_insert_howm_kind(L'+');
+        } else if (cmd == 302) { pad_insert_howm_kind(L'!');
+        } else if (cmd == 303) { pad_insert_howm_kind(L'@');
+        } else if (cmd == 304) { pad_insert_howm_kind(L'-');
+        } else if (cmd == 305) { pad_insert_howm_kind(L'~');
+        } else if (cmd == 306) { pad_insert_howm_kind(L'.');
+        } else if (cmd == 307) { show_howm_window();
         } else if (cmd >= 400 && cmd < 400 + g_app.proj_cnt) {
             switch_project(g_app.projects[cmd - 400].dir);
             g_app.pad_is_new = 0;
@@ -5017,7 +5401,8 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             const wchar_t *body = L"";
             CsRenderCtx pad_rc = g_app.rctx;
             int srch_h = (!g_app.pad_minimal && g_app.pad_srch_open) ? 26 : 0;
-            RECT r_txt = { 6, hdr_h + srch_h + 2, cw - 4, ch - 10 };
+            int txt_bot = IsRectEmpty(&g_app.pad_howm_rc) ? (ch - 10) : (g_app.pad_howm_rc.top - 3);
+            RECT r_txt = { 6, hdr_h + srch_h + 2, cw - 4, txt_bot };
             int view_h = r_txt.bottom - r_txt.top;
             int saved;
 
@@ -5070,6 +5455,91 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 SetRect(&g_app.pad_sb_rc, r_txt.right - 16, r_txt.top + 4, r_txt.right, r_txt.bottom - 4);
                 SetRect(&g_app.pad_sb_thumb_rc, r_txt.right - 16, thumb_y, r_txt.right, thumb_y + thumb_h);
             }
+        }
+
+        /* Bottom split pane: always-visible howm reminders */
+        if (!IsRectEmpty(&g_app.pad_howm_rc)) {
+            RECT hr = g_app.pad_howm_rc;
+            RECT hbar = { 1, hr.top, cw - 1, hr.top + 20 };
+            HBRUSH hbr = CreateSolidBrush(pal->header);
+            HPEN hp = CreatePen(PS_SOLID, 1, pal->border);
+            HGDIOBJ op = SelectObject(hdc, hp);
+            int saved, ry, i;
+            wchar_t hdr_txt[64];
+            int is_dark = (g_app.pad_color == 4) ? 1 : 0;
+            COLORREF link_c = is_dark ? RGB(118, 185, 255) : RGB(24, 98, 198);
+            COLORREF dim_c  = is_dark ? RGB(156, 166, 184) : RGB(112, 104, 86);
+
+            MoveToEx(hdc, 1, hr.top - 1, NULL);
+            LineTo(hdc, cw - 1, hr.top - 1);
+            FillRect(hdc, &hbar, hbr);
+            DeleteObject(hbr);
+            MoveToEx(hdc, 1, hbar.bottom, NULL);
+            LineTo(hdc, cw - 1, hbar.bottom);
+            SelectObject(hdc, op);
+            DeleteObject(hp);
+
+            SetBkMode(hdc, TRANSPARENT);
+            SelectObject(hdc, g_app.rctx.f_bold ? g_app.rctx.f_bold : g_app.hfont_ui);
+            SetTextColor(hdc, pal->text);
+            _snwprintf(hdr_txt, 63, L"%ls (%d)", TR(L"\u4E88\u5B9A\u30FBTODO (howm)", L"howm Reminders"), g_app.pad_howm_cnt);
+            hdr_txt[63] = L'\0';
+            {
+                RECT tr = { hr.left + 4, hr.top + 1, hr.right - 52, hr.top + 19 };
+                DrawTextW(hdc, hdr_txt, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+            SelectObject(hdc, g_app.rctx.f_small ? g_app.rctx.f_small : g_app.hfont_ui);
+            SetTextColor(hdc, link_c);
+            SetRect(&g_app.pad_howm_all_rc, hr.right - 50, hr.top + 1, hr.right - 4, hr.top + 19);
+            DrawTextW(hdc, TR(L"[\u4E00\u89A7]", L"[All]"), -1, &g_app.pad_howm_all_rc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+            saved = SaveDC(hdc);
+            IntersectClipRect(hdc, hr.left, hr.top + 22, hr.right, hr.bottom);
+            if (g_app.pad_howm_cnt == 0) {
+                RECT er = { hr.left + 6, hr.top + 26, hr.right - 6, hr.top + 46 };
+                SelectObject(hdc, g_app.rctx.f_small ? g_app.rctx.f_small : g_app.hfont_ui);
+                SetTextColor(hdc, dim_c);
+                DrawTextW(hdc, TR(L"\u4E88\u5B9A\u30FBTODO \u306F\u3042\u308A\u307E\u305B\u3093", L"No active reminders"), -1, &er, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                ry = hr.top + 22 - g_app.pad_howm_scroll;
+                for (i = 0; i < g_app.pad_howm_cnt; i++) {
+                    const CsReminder *it = &g_app.pad_howm_items[i];
+                    if (ry + 20 >= hr.top + 22 && ry <= hr.bottom) {
+                        COLORREF kc = is_dark ? RGB(92, 204, 138) : RGB(36, 136, 78);
+                        wchar_t kch[4] = { L'[', it->kind, L']', L'\0' };
+                        wchar_t dbuf[32];
+                        RECT kr = { hr.left + 2, ry + 1, hr.left + 24, ry + 19 };
+                        RECT dr = { hr.left + 25, ry + 1, hr.left + 94, ry + 19 };
+                        RECT tr = { hr.left + 96, ry + 1, hr.right - 4, ry + 19 };
+                        if (it->kind == L'!') kc = RGB(214, 58, 58);
+                        else if (it->kind == L'@') kc = link_c;
+                        else if (it->kind == L'-') kc = dim_c;
+                        else if (it->kind == L'~') kc = RGB(180, 128, 32);
+
+                        SelectObject(hdc, g_app.rctx.f_bold ? g_app.rctx.f_bold : g_app.hfont_ui);
+                        SetTextColor(hdc, kc);
+                        DrawTextW(hdc, kch, -1, &kr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+                        if (it->days_diff == 0)
+                            _snwprintf(dbuf, 31, L"%02d/%02d \u4ECA\u65E5", it->month, it->day);
+                        else if (it->days_diff > 0)
+                            _snwprintf(dbuf, 31, L"%02d/%02d +%d", it->month, it->day, it->days_diff);
+                        else
+                            _snwprintf(dbuf, 31, L"%02d/%02d -%d", it->month, it->day, -it->days_diff);
+                        dbuf[31] = L'\0';
+                        SelectObject(hdc, g_app.rctx.f_small ? g_app.rctx.f_small : g_app.hfont_ui);
+                        SetTextColor(hdc, dim_c);
+                        DrawTextW(hdc, dbuf, -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+                        SelectObject(hdc, g_app.hfont_ui);
+                        SetTextColor(hdc, pal->text);
+                        if (tr.right > tr.left + 12)
+                            DrawTextW(hdc, it->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
+                    ry += 20;
+                }
+            }
+            RestoreDC(hdc, saved);
         }
 
         /* Bottom "paper stack" multi-layer edge */
@@ -5271,28 +5741,29 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             HMENU hm = CreatePopupMenu();
             RECT br;
             int cmd;
-            const wchar_t *snames[5] = {
+            const wchar_t *snames[6] = {
                 TR(L"\u66F4\u65B0\u65E5\u9806 (\u76F4\u8FD1\u7DE8\u96C6)", L"Updated (Most Recent)"),
                 TR(L"\u4F5C\u6210\u65E5\u9806", L"Created"),
                 TR(L"\u30BF\u30A4\u30C8\u30EB\u9806", L"Title"),
                 TR(L"\u30EA\u30F3\u30AF\u6570\u9806", L"Links"),
-                TR(L"\u6700\u8FD1\u898B\u305F\u9806", L"Recently Viewed")
+                TR(L"\u6700\u8FD1\u898B\u305F\u9806", L"Recently Viewed"),
+                TR(L"\u4E88\u5B9A\u30FBTODO (howm) \u9806", L"Reminders (howm)")
             };
             int si;
-            for (si = 0; si < 5; si++) {
+            for (si = 0; si < 6; si++) {
                 AppendMenuW(hm, MF_STRING | (g_app.pad_sort == si ? MF_CHECKED : 0),
                             (UINT_PTR)(100 + si), snames[si]);
             }
             GetWindowRect(g_app.h_pad_sort, &br);
             cmd = (int)TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, br.left, br.bottom, 0, hwnd, NULL);
             DestroyMenu(hm);
-            if (cmd >= 100 && cmd < 105) {
+            if (cmd >= 100 && cmd < 106) {
                 g_app.pad_sort = cmd - 100;
                 g_app.pad_is_new = 0;
                 g_app.pad_pos = 0;
                 save_ini();
                 pad_refresh_order();
-                if (g_app.pad_order_cnt > 0) pad_load_current();
+                pad_load_current();
             }
             return 0;
         }
@@ -5461,6 +5932,17 @@ static void show_pad_window(void)
                                    L"Hide Sticky Pad (Double-click header for minimal view)"));
             add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_stat,
                                 TR(L"\u30AF\u30EA\u30C3\u30AF\u3067\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u5207\u66FF", L"Click to Switch Project"));
+            {
+                TOOLINFOW ti;
+                memset(&ti, 0, sizeof(ti));
+                ti.cbSize = sizeof(ti);
+                ti.uFlags = TTF_SUBCLASS;
+                ti.hwnd = g_app.h_pad_wnd;
+                ti.uId = 9001;
+                ti.lpszText = L"";
+                SendMessageW(g_app.h_pad_tt, TTM_SETMAXTIPWIDTH, 0, 420);
+                SendMessageW(g_app.h_pad_tt, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+            }
         }
 
         g_app.pad_is_new = (g_app.pad_order_cnt > 0) ? 0 : 1;
@@ -5566,6 +6048,7 @@ static void update_menu_checks(void)
     CheckMenuItem(g_app.h_menubar, IDM_VIEW_RIGHTBAR, MF_BYCOMMAND | (g_app.show_right_sidebar ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_VIEW_HOMELIST, MF_BYCOMMAND | (g_app.home_list_mode == 1 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_VIEW_CALENDAR, MF_BYCOMMAND | (g_app.home_list_mode == 2 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_app.h_menubar, IDM_VIEW_HOME_HOWM, MF_BYCOMMAND | (g_app.home_howm_show ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_VIEW_BEVEL, MF_BYCOMMAND | (g_app.bevel_style ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_CLIP_WATCH, MF_BYCOMMAND | (g_app.clip_watch ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_TRAY_MIN,   MF_BYCOMMAND | (g_app.tray_minimize ? MF_CHECKED : MF_UNCHECKED));
@@ -6682,7 +7165,13 @@ static void refresh_query(void)
         }
     }
     g_app.grid_scroll = 0;
-    InvalidateRect(g_app.hwnd, &g_app.rc_grid, FALSE);
+    refresh_home_howm();
+    if (g_app.on_home) {
+        layout_controls();
+        InvalidateRect(g_app.hwnd, NULL, FALSE);
+    } else {
+        InvalidateRect(g_app.hwnd, &g_app.rc_grid, FALSE);
+    }
 }
 
 static void filter_hist_add(const wchar_t *raw_q)
@@ -8534,7 +9023,14 @@ static void layout_controls(void)
             ShowWindow(g_app.h_fmt_more, SW_HIDE);
         for (i = 0; i < READ_BTN_COUNT; i++)
             ShowWindow(g_app.h_read_btn[i], SW_HIDE);
-        SetRect(&g_app.rc_grid, left_x, TOOLBAR_H, cw, ch);
+        if (g_app.home_howm_show && g_app.home_howm_cnt > 0 && ch > TOOLBAR_H + 140) {
+            int bh = 26 + g_app.home_howm_cnt * 20 + 6;
+            SetRect(&g_app.rc_home_howm, left_x, TOOLBAR_H, cw, TOOLBAR_H + bh);
+            SetRect(&g_app.rc_grid, left_x, TOOLBAR_H + bh, cw, ch);
+        } else {
+            SetRectEmpty(&g_app.rc_home_howm);
+            SetRect(&g_app.rc_grid, left_x, TOOLBAR_H, cw, ch);
+        }
         SetRectEmpty(&g_app.rc_preview);
         SetRectEmpty(&g_app.rc_imgstrip);
         SetRectEmpty(&g_app.rc_attstrip);
@@ -8594,6 +9090,7 @@ static void layout_controls(void)
             }
         }
         if (body_h < 80) body_h = 80;
+        SetRectEmpty(&g_app.rc_home_howm);
         SetRectEmpty(&g_app.rc_grid);
         SetRectEmpty(&g_app.rc_imgstrip);
         SetRectEmpty(&g_app.rc_attstrip);
@@ -8678,6 +9175,83 @@ static void paint_main(HWND hwnd)
     }
 
     if (g_app.on_home) {
+        if (!IsRectEmpty(&g_app.rc_home_howm)) {
+            const CsTheme *th = &g_app.rctx.th;
+            RECT r = g_app.rc_home_howm;
+            HBRUSH bg = CreateSolidBrush(th->panel_bg);
+            HPEN bp = CreatePen(PS_SOLID, 1, th->border);
+            HGDIOBJ op;
+            int y = r.top + 5, i;
+            FillRect(hMem, &r, bg);
+            DeleteObject(bg);
+            op = SelectObject(hMem, bp);
+            MoveToEx(hMem, r.left, r.bottom - 1, NULL);
+            LineTo(hMem, r.right, r.bottom - 1);
+            SelectObject(hMem, op);
+            DeleteObject(bp);
+
+            SetBkMode(hMem, TRANSPARENT);
+            SelectObject(hMem, g_app.rctx.f_bold ? g_app.rctx.f_bold : g_app.hfont_ui);
+            SetTextColor(hMem, th->text);
+            {
+                RECT hr = { r.left + 12, y, r.right - 230, y + 18 };
+                DrawTextW(hMem, TR(L"\u4E88\u5B9A\u30FBTODO (howm \u6D6E\u304D\u6C88\u307F\u9806)", L"Schedules & TODO (howm)"), -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
+            SelectObject(hMem, g_app.rctx.f_small ? g_app.rctx.f_small : g_app.hfont_ui);
+            SetTextColor(hMem, th->link);
+            SetRect(&g_app.home_howm_all_rc, r.right - 220, y, r.right - 122, y + 18);
+            DrawTextW(hMem, TR(L"[\u4E00\u89A7\u3092\u958B\u304F]", L"[Open All]"), -1, &g_app.home_howm_all_rc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            SetTextColor(hMem, th->text_dim);
+            SetRect(&g_app.home_howm_hide_rc, r.right - 116, y, r.right - 10, y + 18);
+            DrawTextW(hMem, TR(L"[\u3053\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3067\u975E\u8868\u793A]", L"[Hide Here]"), -1, &g_app.home_howm_hide_rc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+            y += 21;
+            for (i = 0; i < g_app.home_howm_cnt && i < 5; i++) {
+                const CsReminder *it = &g_app.home_howm_items[i];
+                wchar_t dbuf[64], line[512];
+                COLORREF kc = th->is_dark ? RGB(92, 204, 138) : RGB(36, 136, 78);
+                RECT rr = { r.left + 12, y, r.right - 12, y + 19 };
+                RECT kr = { rr.left, y + 1, rr.left + 54, y + 18 };
+                RECT dr = { rr.left + 58, y + 1, rr.left + 210, y + 18 };
+                RECT tr = { rr.left + 214, y + 1, rr.right - 144, y + 18 };
+                RECT pr = { rr.right - 138, y + 1, rr.right, y + 18 };
+                g_app.home_howm_item_rc[i] = rr;
+
+                if (it->kind == L'!') kc = RGB(214, 58, 58);
+                else if (it->kind == L'@') kc = th->link;
+                else if (it->kind == L'-') kc = th->text_dim;
+                else if (it->kind == L'~') kc = RGB(180, 128, 32);
+
+                SelectObject(hMem, g_app.rctx.f_bold ? g_app.rctx.f_bold : g_app.hfont_ui);
+                SetTextColor(hMem, kc);
+                DrawTextW(hMem, howm_kind_label(it->kind), -1, &kr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+                if (it->days_diff == 0)
+                    _snwprintf(dbuf, 63, L"%04d-%02d-%02d (\u4ECA\u65E5)", it->year, it->month, it->day);
+                else if (it->days_diff > 0)
+                    _snwprintf(dbuf, 63, L"%04d-%02d-%02d (+%d\u65E5)", it->year, it->month, it->day, it->days_diff);
+                else
+                    _snwprintf(dbuf, 63, L"%04d-%02d-%02d (\u3042\u3068%d\u65E5)", it->year, it->month, it->day, -it->days_diff);
+                dbuf[63] = L'\0';
+                SelectObject(hMem, g_app.rctx.f_small ? g_app.rctx.f_small : g_app.hfont_ui);
+                SetTextColor(hMem, th->text_dim);
+                DrawTextW(hMem, dbuf, -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                wcsncpy(line, it->text, 511);
+                line[511] = L'\0';
+                SelectObject(hMem, g_app.hfont_ui);
+                SetTextColor(hMem, th->text);
+                if (tr.right > tr.left + 20)
+                    DrawTextW(hMem, line, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                if (it->page_idx >= 0 && it->page_idx < g_app.store.count && pr.right > pr.left + 20) {
+                    SelectObject(hMem, g_app.rctx.f_small ? g_app.rctx.f_small : g_app.hfont_ui);
+                    SetTextColor(hMem, th->link);
+                    DrawTextW(hMem, g_app.store.pages[it->page_idx].title, -1, &pr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
+                y += 20;
+            }
+        }
         int sav = SaveDC(hMem);
         IntersectClipRect(hMem, g_app.rc_grid.left, g_app.rc_grid.top, g_app.rc_grid.right, g_app.rc_grid.bottom);
         if (g_app.home_list_mode == 2) {
@@ -9671,6 +10245,8 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hHomeV, MF_STRING, IDM_VIEW_HOME,     TR(L"\u30AB\u30FC\u30C9\u4E00\u89A7(&H)\tEsc", L"Card Grid(&H)\tEsc"));
     AppendMenuW(hHomeV, MF_STRING, IDM_VIEW_HOMELIST, TR(L"\u30BF\u30A4\u30C8\u30EB\u4E00\u89A7(&I)", L"Title List(&I)"));
     AppendMenuW(hHomeV, MF_STRING, IDM_VIEW_CALENDAR, TR(L"\u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC(&K)", L"Monthly Calendar(&K)"));
+    AppendMenuW(hHomeV, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hHomeV, MF_STRING, IDM_VIEW_HOME_HOWM, TR(L"\u30DB\u30FC\u30E0\u4E0A\u90E8\u306B\u4E88\u5B9A\u30FBTODO(howm)\u3092\u8868\u793A (\u3053\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8)", L"Show howm Reminders on Home (This Project)"));
     AppendMenuW(hView,  MF_POPUP,  (UINT_PTR)hHomeV,  TR(L"\u30DB\u30FC\u30E0\u8868\u793A(&H)", L"Home View(&H)"));
 
     AppendMenuW(hPageV, MF_STRING, IDM_VIEW_EDIT,     TR(L"1\u30DA\u30A4\u30F3 WYSIWYG (\u65E2\u5B9A)", L"1-Pane WYSIWYG Edit"));
@@ -10323,6 +10899,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             break;
         case IDC_BTN_CALENDAR:
+        case IDM_VIEW_HOME_HOWM:
+            g_app.home_howm_show = !g_app.home_howm_show;
+            save_project_home_howm();
+            refresh_home_howm();
+            layout_controls();
+            update_menu_checks();
+            InvalidateRect(hwnd, NULL, FALSE);
+            break;
         case IDM_VIEW_CALENDAR:
             calendar_ensure_ym();
             if (!g_app.on_home) {
@@ -11099,6 +11683,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return 0;
         }
         if (g_app.on_home) {
+            if (!IsRectEmpty(&g_app.rc_home_howm) && PtInRect(&g_app.rc_home_howm, pt)) {
+                int hit_any = (PtInRect(&g_app.home_howm_all_rc, pt) || PtInRect(&g_app.home_howm_hide_rc, pt)) ? 1 : 0;
+                int k;
+                for (k = 0; !hit_any && k < g_app.home_howm_cnt && k < 5; k++) {
+                    if (PtInRect(&g_app.home_howm_item_rc[k], pt)) hit_any = 1;
+                }
+                SetCursor(LoadCursorW(NULL, hit_any ? IDC_HAND : IDC_ARROW));
+                return 0;
+            }
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
             int kind = (hi >= 0) ? g_app.grid_hits.items[hi].kind : -1;
             int hp = (hi >= 0 && (kind == 0 || kind == 14)) ? g_app.grid_hits.items[hi].page_idx : -1;
@@ -11187,6 +11780,28 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return 0;
         }
         if (g_app.on_home) {
+            if (!IsRectEmpty(&g_app.rc_home_howm) && PtInRect(&g_app.rc_home_howm, pt)) {
+                int k;
+                if (PtInRect(&g_app.home_howm_all_rc, pt)) {
+                    show_howm_window();
+                    return 0;
+                }
+                if (PtInRect(&g_app.home_howm_hide_rc, pt)) {
+                    g_app.home_howm_show = 0;
+                    save_project_home_howm();
+                    layout_controls();
+                    update_menu_checks();
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                for (k = 0; k < g_app.home_howm_cnt && k < 5; k++) {
+                    if (PtInRect(&g_app.home_howm_item_rc[k], pt)) {
+                        open_page_by_index(g_app.home_howm_items[k].page_idx, 1);
+                        return 0;
+                    }
+                }
+                return 0;
+            }
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
             if (hi >= 0) {
                 const CsHitItem *it = &g_app.grid_hits.items[hi];
@@ -11832,12 +12447,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
         NULL, NULL, hInst, NULL);
     if (!g_app.hwnd) return 1;
 
+    load_project_home_howm();
     refresh_query();
     refresh_tree();
     update_toolbar_labels();
     update_window_title();
     ShowWindow(g_app.hwnd, nCmdShow ? nCmdShow : SW_SHOW);
     UpdateWindow(g_app.hwnd);
+    if (g_app.howm_open)
+        show_howm_window();
     if (g_app.query_text[0]) {
         wchar_t init_t[CS_MAX_TITLE];
         wcsncpy(init_t, g_app.query_text, CS_MAX_TITLE - 1);
