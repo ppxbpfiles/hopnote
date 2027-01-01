@@ -24,6 +24,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <objbase.h>
+#include <ole2.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -4137,6 +4138,409 @@ static void pad_draw_pushpin(HDC hdc, int cx, int cy, int pinned)
     DeleteObject(b_hi);
 }
 
+static int is_supported_img_ext(const wchar_t *path);
+
+static const wchar_t *pad_current_doc_name(void)
+{
+    if (!g_app.pad_is_new && g_app.pad_order &&
+        g_app.pad_pos >= 0 && g_app.pad_pos < g_app.pad_order_cnt) {
+        int pidx = g_app.pad_order[g_app.pad_pos];
+        if (pidx >= 0 && pidx < g_app.store.count)
+            return g_app.store.pages[pidx].filename;
+    }
+    return NULL;
+}
+
+static void pad_insert_dropped_text(const wchar_t *tok)
+{
+    if (!tok || !tok[0]) return;
+    if (g_app.pad_edit_mode && g_app.h_pad_edit) {
+        SendMessageW(g_app.h_pad_edit, EM_REPLACESEL, TRUE, (LPARAM)tok);
+        return;
+    }
+    if (!g_app.pad_is_new && g_app.pad_order &&
+        g_app.pad_pos >= 0 && g_app.pad_pos < g_app.pad_order_cnt) {
+        int pidx = g_app.pad_order[g_app.pad_pos];
+        if (pidx >= 0 && pidx < g_app.store.count) {
+            const wchar_t *old_b = g_app.store.pages[pidx].body ? g_app.store.pages[pidx].body : L"";
+            size_t olen = wcslen(old_b);
+            size_t tlen = wcslen(tok);
+            int need_nl = (olen > 0 && old_b[olen - 1] != L'\n' && old_b[olen - 1] != L'\r');
+            wchar_t *nb = (wchar_t *)malloc((olen + tlen + 6) * sizeof(wchar_t));
+            if (nb) {
+                wchar_t *old_copy = _wcsdup(old_b);
+                size_t pos = 0;
+                if (olen > 0) {
+                    memcpy(nb, old_b, olen * sizeof(wchar_t));
+                    pos = olen;
+                }
+                if (need_nl) {
+                    nb[pos++] = L'\r';
+                    nb[pos++] = L'\n';
+                }
+                memcpy(nb + pos, tok, (tlen + 1) * sizeof(wchar_t));
+                cs_store_save_page(&g_app.store, pidx, nb);
+                if (!g_app.store.is_vault)
+                    db_cache_record_save(&g_app.db, &g_app.store.pages[pidx], old_copy);
+                free(old_copy);
+                free(nb);
+                if (!g_app.on_home && g_app.cur_page == pidx)
+                    open_page_by_index(pidx, 0);
+                refresh_query();
+                refresh_tree();
+                pad_load_current();
+                if (g_app.h_pad_wnd) InvalidateRect(g_app.h_pad_wnd, NULL, FALSE);
+            }
+        }
+    } else if (g_app.h_pad_edit) {
+        g_app.pad_edit_mode = 1;
+        pad_layout(g_app.h_pad_wnd);
+        SendMessageW(g_app.h_pad_edit, EM_REPLACESEL, TRUE, (LPARAM)tok);
+    }
+}
+
+static void pad_handle_hdrop(HDROP hd)
+{
+    UINT n, i;
+    int force_path = ((GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU)) & 0x8000) ? 1 : 0;
+    if (!hd) return;
+    n = DragQueryFileW(hd, 0xFFFFFFFF, NULL, 0);
+    for (i = 0; i < n; i++) {
+        wchar_t fpath[MAX_PATH * 2];
+        if (DragQueryFileW(hd, i, fpath, MAX_PATH * 2) > 0) {
+            DWORD attr = GetFileAttributesW(fpath);
+            const wchar_t *ext = wcsrchr(fpath, L'.');
+            if (!force_path && (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) &&
+                is_supported_img_ext(fpath)) {
+                wchar_t rel[MAX_PATH];
+                if (cs_store_copy_asset_file(&g_app.store, pad_current_doc_name(), fpath, rel, MAX_PATH)) {
+                    wchar_t ins[MAX_PATH + 16];
+                    if (g_app.store.default_ext == CS_EXT_MD)
+                        _snwprintf(ins, MAX_PATH + 15, L"![](%ls)\r\n", rel);
+                    else
+                        _snwprintf(ins, MAX_PATH + 15, L"[%ls]\r\n", rel);
+                    ins[MAX_PATH + 15] = L'\0';
+                    pad_insert_dropped_text(ins);
+                }
+            } else if (!force_path && ext && _wcsicmp(ext, L".url") == 0) {
+                wchar_t url[2048] = L"";
+                GetPrivateProfileStringW(L"InternetShortcut", L"URL", L"", url, 2048, fpath);
+                if (url[0]) {
+                    const wchar_t *base = wcsrchr(fpath, L'\\');
+                    wchar_t title[256] = L"";
+                    wchar_t ins[2400];
+                    base = base ? base + 1 : fpath;
+                    if (ext > base) {
+                        size_t tl = (size_t)(ext - base);
+                        if (tl > 255) tl = 255;
+                        memcpy(title, base, tl * sizeof(wchar_t));
+                        title[tl] = L'\0';
+                    }
+                    if (title[0])
+                        _snwprintf(ins, 2399, L"[%ls](%ls)\r\n", title, url);
+                    else
+                        _snwprintf(ins, 2399, L"[%ls]\r\n", url);
+                    ins[2399] = L'\0';
+                    pad_insert_dropped_text(ins);
+                } else {
+                    wchar_t ins[MAX_PATH * 2 + 16];
+                    _snwprintf(ins, MAX_PATH * 2 + 15, L"[%ls]\r\n", fpath);
+                    ins[MAX_PATH * 2 + 15] = L'\0';
+                    pad_insert_dropped_text(ins);
+                }
+            } else {
+                wchar_t ins[MAX_PATH * 2 + 16];
+                _snwprintf(ins, MAX_PATH * 2 + 15, L"[%ls]\r\n", fpath);
+                ins[MAX_PATH * 2 + 15] = L'\0';
+                pad_insert_dropped_text(ins);
+            }
+        }
+    }
+}
+
+static void pad_handle_dropped_url_or_text(const wchar_t *url, const wchar_t *text)
+{
+    if (url && url[0]) {
+        wchar_t ubuf[2048];
+        size_t ui = 0, ul = wcslen(url);
+        while (ui < ul && (url[ui] == L' ' || url[ui] == L'\t' || url[ui] == L'\r' || url[ui] == L'\n')) ui++;
+        while (ul > ui && (url[ul - 1] == L' ' || url[ul - 1] == L'\t' || url[ul - 1] == L'\r' || url[ul - 1] == L'\n')) ul--;
+        if (ul > ui) {
+            size_t cl = ul - ui;
+            wchar_t ins[2400];
+            wchar_t tbuf[256] = L"";
+            if (cl > 2047) cl = 2047;
+            memcpy(ubuf, url + ui, cl * sizeof(wchar_t));
+            ubuf[cl] = L'\0';
+            if (text && text[0]) {
+                size_t ti = 0, tl = wcslen(text);
+                while (ti < tl && (text[ti] == L' ' || text[ti] == L'\t' || text[ti] == L'\r' || text[ti] == L'\n')) ti++;
+                while (tl > ti && (text[tl - 1] == L' ' || text[tl - 1] == L'\t' || text[tl - 1] == L'\r' || text[tl - 1] == L'\n')) tl--;
+                if (tl > ti && tl - ti < 255) {
+                    size_t k;
+                    int has_nl = 0;
+                    for (k = ti; k < tl; k++) {
+                        if (text[k] == L'\r' || text[k] == L'\n') { has_nl = 1; break; }
+                    }
+                    if (!has_nl) {
+                        memcpy(tbuf, text + ti, (tl - ti) * sizeof(wchar_t));
+                        tbuf[tl - ti] = L'\0';
+                        if (_wcsicmp(tbuf, ubuf) == 0 ||
+                            _wcsnicmp(tbuf, L"http://", 7) == 0 ||
+                            _wcsnicmp(tbuf, L"https://", 8) == 0)
+                            tbuf[0] = L'\0';
+                    }
+                }
+            }
+            if (tbuf[0])
+                _snwprintf(ins, 2399, L"[%ls](%ls)\r\n", tbuf, ubuf);
+            else
+                _snwprintf(ins, 2399, L"[%ls]\r\n", ubuf);
+            ins[2399] = L'\0';
+            pad_insert_dropped_text(ins);
+            return;
+        }
+    }
+    if (text && text[0]) {
+        size_t ti = 0, tl = wcslen(text);
+        while (ti < tl && (text[ti] == L' ' || text[ti] == L'\t' || text[ti] == L'\r' || text[ti] == L'\n')) ti++;
+        while (tl > ti && (text[tl - 1] == L' ' || text[tl - 1] == L'\t' || text[tl - 1] == L'\r' || text[tl - 1] == L'\n')) tl--;
+        if (tl > ti) {
+            int is_single_url = 0;
+            if ((tl - ti > 7 && _wcsnicmp(text + ti, L"http://", 7) == 0) ||
+                (tl - ti > 8 && _wcsnicmp(text + ti, L"https://", 8) == 0)) {
+                size_t k;
+                is_single_url = 1;
+                for (k = ti; k < tl; k++) {
+                    if (text[k] == L' ' || text[k] == L'\t' || text[k] == L'\r' || text[k] == L'\n') {
+                        is_single_url = 0;
+                        break;
+                    }
+                }
+            }
+            if (is_single_url && tl - ti < 2048) {
+                wchar_t ins[2064];
+                ins[0] = L'[';
+                memcpy(ins + 1, text + ti, (tl - ti) * sizeof(wchar_t));
+                ins[1 + (tl - ti)] = L']';
+                ins[2 + (tl - ti)] = L'\r';
+                ins[3 + (tl - ti)] = L'\n';
+                ins[4 + (tl - ti)] = L'\0';
+                pad_insert_dropped_text(ins);
+            } else {
+                wchar_t *ins = (wchar_t *)malloc((tl - ti + 4) * sizeof(wchar_t));
+                if (ins) {
+                    memcpy(ins, text + ti, (tl - ti) * sizeof(wchar_t));
+                    ins[tl - ti] = L'\r';
+                    ins[tl - ti + 1] = L'\n';
+                    ins[tl - ti + 2] = L'\0';
+                    pad_insert_dropped_text(ins);
+                    free(ins);
+                }
+            }
+        }
+    }
+}
+
+typedef struct PadDropTarget {
+    IDropTarget iface;
+    LONG ref_cnt;
+    CLIPFORMAT cf_url_w;
+    CLIPFORMAT cf_url_a;
+} PadDropTarget;
+
+static int pad_dt_can_accept(PadDropTarget *dt, IDataObject *pDataObj)
+{
+    FORMATETC fe;
+    if (!pDataObj) return 0;
+    fe.ptd = NULL;
+    fe.dwAspect = DVASPECT_CONTENT;
+    fe.lindex = -1;
+    fe.tymed = TYMED_HGLOBAL;
+
+    fe.cfFormat = CF_HDROP;
+    if (pDataObj->lpVtbl->QueryGetData(pDataObj, &fe) == S_OK) return 1;
+    if (dt->cf_url_w) {
+        fe.cfFormat = dt->cf_url_w;
+        if (pDataObj->lpVtbl->QueryGetData(pDataObj, &fe) == S_OK) return 1;
+    }
+    if (dt->cf_url_a) {
+        fe.cfFormat = dt->cf_url_a;
+        if (pDataObj->lpVtbl->QueryGetData(pDataObj, &fe) == S_OK) return 1;
+    }
+    fe.cfFormat = CF_UNICODETEXT;
+    if (pDataObj->lpVtbl->QueryGetData(pDataObj, &fe) == S_OK) return 1;
+    return 0;
+}
+
+static HRESULT STDMETHODCALLTYPE pad_dt_QueryInterface(IDropTarget *This, REFIID riid, void **ppv)
+{
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDropTarget)) {
+        *ppv = This;
+        This->lpVtbl->AddRef(This);
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE pad_dt_AddRef(IDropTarget *This)
+{
+    PadDropTarget *dt = (PadDropTarget *)This;
+    return (ULONG)InterlockedIncrement(&dt->ref_cnt);
+}
+
+static ULONG STDMETHODCALLTYPE pad_dt_Release(IDropTarget *This)
+{
+    PadDropTarget *dt = (PadDropTarget *)This;
+    LONG r = InterlockedDecrement(&dt->ref_cnt);
+    if (r == 0) free(dt);
+    return (ULONG)r;
+}
+
+static HRESULT STDMETHODCALLTYPE pad_dt_DragEnter(IDropTarget *This, IDataObject *pDataObj,
+                                                  DWORD grfKeyState, POINTL pt, DWORD *pdwEffect)
+{
+    PadDropTarget *dt = (PadDropTarget *)This;
+    (void)grfKeyState; (void)pt;
+    if (pdwEffect) {
+        if (pad_dt_can_accept(dt, pDataObj))
+            *pdwEffect = (*pdwEffect & DROPEFFECT_COPY) ? DROPEFFECT_COPY
+                       : ((*pdwEffect & DROPEFFECT_LINK) ? DROPEFFECT_LINK : DROPEFFECT_COPY);
+        else
+            *pdwEffect = DROPEFFECT_NONE;
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE pad_dt_DragOver(IDropTarget *This, DWORD grfKeyState,
+                                                 POINTL pt, DWORD *pdwEffect)
+{
+    (void)This; (void)grfKeyState; (void)pt;
+    if (pdwEffect)
+        *pdwEffect = (*pdwEffect & DROPEFFECT_COPY) ? DROPEFFECT_COPY
+                   : ((*pdwEffect & DROPEFFECT_LINK) ? DROPEFFECT_LINK : DROPEFFECT_COPY);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE pad_dt_DragLeave(IDropTarget *This)
+{
+    (void)This;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE pad_dt_Drop(IDropTarget *This, IDataObject *pDataObj,
+                                             DWORD grfKeyState, POINTL pt, DWORD *pdwEffect)
+{
+    PadDropTarget *dt = (PadDropTarget *)This;
+    FORMATETC fe;
+    STGMEDIUM stg;
+    (void)grfKeyState; (void)pt;
+    if (!pDataObj) {
+        if (pdwEffect) *pdwEffect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+
+    fe.ptd = NULL;
+    fe.dwAspect = DVASPECT_CONTENT;
+    fe.lindex = -1;
+    fe.tymed = TYMED_HGLOBAL;
+
+    /* 1. Local files / images / .url shortcuts */
+    fe.cfFormat = CF_HDROP;
+    memset(&stg, 0, sizeof(stg));
+    if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fe, &stg))) {
+        pad_handle_hdrop((HDROP)stg.hGlobal);
+        ReleaseStgMedium(&stg);
+        if (pdwEffect) *pdwEffect = DROPEFFECT_COPY;
+        return S_OK;
+    }
+
+    /* 2. Browser URL (UniformResourceLocatorW / A) + optional text title */
+    {
+        wchar_t *url_w = NULL;
+        wchar_t *txt_w = NULL;
+
+        if (dt->cf_url_w) {
+            fe.cfFormat = dt->cf_url_w;
+            memset(&stg, 0, sizeof(stg));
+            if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fe, &stg))) {
+                const wchar_t *p = (const wchar_t *)GlobalLock(stg.hGlobal);
+                if (p) {
+                    url_w = _wcsdup(p);
+                    GlobalUnlock(stg.hGlobal);
+                }
+                ReleaseStgMedium(&stg);
+            }
+        }
+        if (!url_w && dt->cf_url_a) {
+            fe.cfFormat = dt->cf_url_a;
+            memset(&stg, 0, sizeof(stg));
+            if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fe, &stg))) {
+                const char *p = (const char *)GlobalLock(stg.hGlobal);
+                if (p) {
+                    int n = MultiByteToWideChar(CP_ACP, 0, p, -1, NULL, 0);
+                    if (n > 0) {
+                        url_w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+                        if (url_w) MultiByteToWideChar(CP_ACP, 0, p, -1, url_w, n);
+                    }
+                    GlobalUnlock(stg.hGlobal);
+                }
+                ReleaseStgMedium(&stg);
+            }
+        }
+
+        fe.cfFormat = CF_UNICODETEXT;
+        memset(&stg, 0, sizeof(stg));
+        if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fe, &stg))) {
+            const wchar_t *p = (const wchar_t *)GlobalLock(stg.hGlobal);
+            if (p) {
+                txt_w = _wcsdup(p);
+                GlobalUnlock(stg.hGlobal);
+            }
+            ReleaseStgMedium(&stg);
+        }
+
+        if (url_w || txt_w) {
+            pad_handle_dropped_url_or_text(url_w, txt_w);
+            free(url_w);
+            free(txt_w);
+            if (pdwEffect) *pdwEffect = DROPEFFECT_COPY;
+            return S_OK;
+        }
+    }
+
+    if (pdwEffect) *pdwEffect = DROPEFFECT_NONE;
+    return S_OK;
+}
+
+static IDropTargetVtbl g_pad_dt_vtbl = {
+    pad_dt_QueryInterface,
+    pad_dt_AddRef,
+    pad_dt_Release,
+    pad_dt_DragEnter,
+    pad_dt_DragOver,
+    pad_dt_DragLeave,
+    pad_dt_Drop
+};
+
+static int pad_register_drop_target(HWND hwnd)
+{
+    PadDropTarget *dt;
+    HRESULT hr;
+    if (!hwnd || !IsWindow(hwnd)) return 0;
+    dt = (PadDropTarget *)calloc(1, sizeof(PadDropTarget));
+    if (!dt) return 0;
+    dt->iface.lpVtbl = &g_pad_dt_vtbl;
+    dt->ref_cnt = 1;
+    dt->cf_url_w = (CLIPFORMAT)RegisterClipboardFormatW(L"UniformResourceLocatorW");
+    dt->cf_url_a = (CLIPFORMAT)RegisterClipboardFormatW(L"UniformResourceLocator");
+    hr = RegisterDragDrop(hwnd, &dt->iface);
+    dt->iface.lpVtbl->Release(&dt->iface);
+    return SUCCEEDED(hr) ? 1 : 0;
+}
+
 static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg) {
@@ -4926,6 +5330,17 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         }
         break;
+    case WM_DROPFILES: {
+        HDROP hd = (HDROP)wParam;
+        pad_handle_hdrop(hd);
+        DragFinish(hd);
+        return 0;
+    }
+    case WM_DESTROY:
+        if (g_app.h_pad_edit && IsWindow(g_app.h_pad_edit))
+            RevokeDragDrop(g_app.h_pad_edit);
+        RevokeDragDrop(hwnd);
+        return 0;
     case WM_CLOSE:
         ShowWindow(hwnd, SW_HIDE);
         return 0;
@@ -5052,6 +5467,9 @@ static void show_pad_window(void)
         g_app.pad_pos = 0;
         pad_apply_style(g_app.h_pad_wnd);
         pad_layout(g_app.h_pad_wnd);
+        if (!pad_register_drop_target(g_app.h_pad_wnd))
+            DragAcceptFiles(g_app.h_pad_wnd, TRUE);
+        pad_register_drop_target(g_app.h_pad_edit);
     }
 
     pad_load_current();
@@ -11232,7 +11650,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     (void)lpCmdLine;
 
     harden_dll_search_order();
-    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    OleInitialize(NULL);
     InitCommonControls();
 
     memset(&g_app, 0, sizeof(g_app));
@@ -11298,7 +11716,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
             HWND hExist = FindWindowW(L"HopNoteMainClass", NULL);
             if (hExist) {
                 PostMessageW(hExist, WM_SHOW_CHEATSHEET, 0, 0);
-                CoUninitialize();
+                OleUninitialize();
                 return 0;
             }
             cs_render_init(&g_app.rctx, g_app.theme_id);
@@ -11320,7 +11738,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     if (g_app.hbr_pad_hdr)  DeleteObject(g_app.hbr_pad_hdr);
     if (g_app.hbr_pad_body) DeleteObject(g_app.hbr_pad_body);
             if (g_app.hfont_ui)    DeleteObject(g_app.hfont_ui);
-            CoUninitialize();
+            OleUninitialize();
             return 0;
         }
 
@@ -11349,7 +11767,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
                 open_page_in_external_editor(idx);
             }
             cs_store_free(&g_app.store);
-            CoUninitialize();
+            OleUninitialize();
             return 0;
         }
 
@@ -11357,7 +11775,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
             HWND hExist = FindWindowW(L"HopNoteMainClass", NULL);
             if (hExist) {
                 PostMessageW(hExist, WM_SHOW_MAIN, 0, 0);
-                CoUninitialize();
+                OleUninitialize();
                 return 0;
             }
         }
@@ -11500,6 +11918,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     if (g_app.hfont_ui)    DeleteObject(g_app.hfont_ui);
     if (g_app.hfont_edit)  DeleteObject(g_app.hfont_edit);
     if (g_app.h_riched_dll) FreeLibrary(g_app.h_riched_dll);
-    CoUninitialize();
+    OleUninitialize();
     return 0;
 }
