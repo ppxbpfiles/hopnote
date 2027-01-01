@@ -2149,7 +2149,38 @@ static void json_skip_value(const char **pp)
     *pp = p;
 }
 
-int cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imported_count, int convert_to_md)
+static int64_t json_parse_int64(const char **pp)
+{
+    const char *p = *pp;
+    int64_t val = 0;
+    int neg = 0;
+    json_skip_ws(&p);
+    if (*p == '-') { neg = 1; p++; }
+    if (*p < '0' || *p > '9') {
+        json_skip_value(pp);
+        return 0;
+    }
+    while (*p >= '0' && *p <= '9') {
+        val = val * 10 + (*p - '0');
+        p++;
+    }
+    if (*p == '.') {
+        p++;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    if (*p == 'e' || *p == 'E') {
+        p++;
+        if (*p == '+' || *p == '-') p++;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    *pp = p;
+    return neg ? -val : val;
+}
+
+int cs_store_import_cosense_json_ex(CsStore *st, const wchar_t *json_path,
+                                    int *imported_count, int *skipped_count,
+                                    int convert_to_md,
+                                    CsImportConflictFn on_conflict, void *user_data)
 {
     HANDLE h;
     LARGE_INTEGER fsz;
@@ -2157,8 +2188,14 @@ int cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imp
     DWORD rd = 0;
     const char *p;
     int cnt = 0;
+    int skipped = 0;
+    int parsed_ok = 0;
+    int overwrite_all = 0;
+    int skip_all = 0;
+    int cancelled = 0;
 
     if (imported_count) *imported_count = 0;
+    if (skipped_count) *skipped_count = 0;
     h = CreateFileW(json_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                     NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
@@ -2176,8 +2213,9 @@ int cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imp
     if (p) {
         p = strchr(p, '[');
         if (p) {
+            parsed_ok = 1;
             p++;
-            while (*p) {
+            while (*p && !cancelled) {
                 json_skip_ws(&p);
                 if (*p == ']') break;
                 if (*p != '{') { p++; continue; }
@@ -2186,6 +2224,7 @@ int cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imp
                     char *title_u8 = NULL;
                     char *lines_u8 = NULL;
                     size_t lcap = 0, llen = 0;
+                    int64_t incoming_updated = 0;
                     while (*p) {
                         char *key;
                         json_skip_ws(&p);
@@ -2197,6 +2236,10 @@ int cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imp
                         if (strcmp(key, "title") == 0) {
                             free(title_u8);
                             title_u8 = json_parse_string(&p);
+                        } else if (strcmp(key, "updated") == 0) {
+                            incoming_updated = json_parse_int64(&p);
+                            if (incoming_updated > 100000000000LL)
+                                incoming_updated /= 1000;
                         } else if (strcmp(key, "lines") == 0) {
                             json_skip_ws(&p);
                             if (*p == '[') {
@@ -2245,21 +2288,78 @@ int cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imp
                         wchar_t *wt = utf8_to_wide(title_u8, (int)strlen(title_u8));
                         wchar_t *wb = lines_u8 ? utf8_to_wide(lines_u8, (int)strlen(lines_u8)) : NULL;
                         if (wt) {
-                            int idx = cs_store_create_or_open(st, wt, L"");
-                            if (idx >= 0) {
-                                if (wb && wb[0]) {
-                                    if (convert_to_md) {
-                                        wchar_t *md = cs_convert_cosense_to_md(wb);
-                                        if (md) {
-                                            cs_store_save_page(st, idx, md);
-                                            free(md);
-                                        }
+                            wchar_t *md_buf = NULL;
+                            const wchar_t *final_body = wb;
+                            int existing_idx;
+
+                            if (wb && wb[0] && convert_to_md) {
+                                md_buf = cs_convert_cosense_to_md(wb);
+                                if (md_buf) final_body = md_buf;
+                            }
+
+                            existing_idx = cs_store_find(st, wt);
+                            if (existing_idx >= 0) {
+                                if (!final_body || !final_body[0]) {
+                                    skipped++;
+                                } else {
+                                    wchar_t *norm = NULL;
+                                    size_t nlen = 0;
+                                    int same = 0;
+                                    normalize_crlf(final_body, &norm, &nlen);
+                                    if (norm && st->pages[existing_idx].body &&
+                                        wcscmp(st->pages[existing_idx].body, norm) == 0) {
+                                        same = 1;
+                                    }
+                                    free(norm);
+
+                                    if (same) {
+                                        skipped++;
                                     } else {
-                                        cs_store_save_page(st, idx, wb);
+                                        int do_overwrite = 1;
+                                        if (overwrite_all) {
+                                            do_overwrite = 1;
+                                        } else if (skip_all) {
+                                            do_overwrite = 0;
+                                        } else if (on_conflict) {
+                                            CsImportConflictAction act = on_conflict(
+                                                st->pages[existing_idx].title,
+                                                st->pages[existing_idx].updated,
+                                                incoming_updated,
+                                                user_data);
+                                            if (act == CS_IMPORT_OVERWRITE_ALL) {
+                                                overwrite_all = 1;
+                                                do_overwrite = 1;
+                                            } else if (act == CS_IMPORT_SKIP_ALL) {
+                                                skip_all = 1;
+                                                do_overwrite = 0;
+                                            } else if (act == CS_IMPORT_SKIP) {
+                                                do_overwrite = 0;
+                                            } else if (act == CS_IMPORT_CANCEL) {
+                                                cancelled = 1;
+                                                do_overwrite = 0;
+                                            }
+                                        }
+
+                                        if (!cancelled) {
+                                            if (do_overwrite) {
+                                                cs_store_save_page(st, existing_idx, final_body);
+                                                cnt++;
+                                            } else {
+                                                skipped++;
+                                            }
+                                        }
                                     }
                                 }
-                                cnt++;
+                            } else {
+                                int idx = cs_store_create_or_open(st, wt, L"");
+                                if (idx >= 0) {
+                                    if (final_body && final_body[0]) {
+                                        cs_store_save_page(st, idx, final_body);
+                                    }
+                                    cnt++;
+                                }
                             }
+                            free(md_buf);
                         }
                         free(wt);
                         free(wb);
@@ -2275,7 +2375,13 @@ int cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imp
 
     free(buf);
     if (imported_count) *imported_count = cnt;
-    return cnt > 0 ? 1 : 0;
+    if (skipped_count) *skipped_count = skipped;
+    return parsed_ok ? 1 : 0;
+}
+
+int cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imported_count, int convert_to_md)
+{
+    return cs_store_import_cosense_json_ex(st, json_path, imported_count, NULL, convert_to_md, NULL, NULL);
 }
 
 /* -------------------------------------------------------------------------
@@ -3076,7 +3182,7 @@ int cs_store_export_html(const CsStore *st, const wchar_t *html_path)
         "main{max-width:980px;margin:0 auto;padding:12px}"
         ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:10px}"
         ".card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:10px;cursor:pointer;min-height:110px;display:flex;flex-direction:column;justify-content:space-between}"
-        ".card.pin{border-top:4px solid #38a86c}.card h3{margin:0 0 6px;font-size:14px;word-break:break-word}.card p{margin:0;font-size:12px;color:var(--dim);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}"
+        ".card.pin{border-top:4px solid #38a86c}.card.mod{border-left:4px solid var(--lnk)}.card h3{margin:0 0 6px;font-size:14px;word-break:break-word}.card p{margin:0;font-size:12px;color:var(--dim);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}"
         ".page{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:16px}"
         ".page h1{margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--bd);font-size:22px}"
         ".line{margin:2px 0;word-break:break-word}.bul{position:relative}.bul::before{content:'\\2022';position:absolute;left:-14px;color:var(--dim)}"
@@ -3096,7 +3202,8 @@ int cs_store_export_html(const CsStore *st, const wchar_t *html_path)
         "<button onclick=\"showHome()\">ホーム</button>"
         "<input id=\"q\" placeholder=\"検索 / 新規ページ名...\" oninput=\"renderHome()\" onkeydown=\"if(event.key==='Enter')openOrNew(this.value)\">"
         "<button class=\"pri\" onclick=\"newPage()\">+ 新規</button>"
-        "<button onclick=\"exportJson()\">JSON書出(PC取込用)</button>"
+        "<button id=\"expBtn\" onclick=\"exportJson(false)\">差分JSON書出 (0)</button>"
+        "<button onclick=\"exportJson(true)\">全件JSON書出</button>"
         "<button onclick=\"toggleTheme()\">明/暗</button>"
         "</header><main id=\"app\"></main><script>\nconst INIT_PAGES=", fp);
 
@@ -3118,13 +3225,15 @@ int cs_store_export_html(const CsStore *st, const wchar_t *html_path)
     export_html_assets_map(fp, st);
 
     fputs(
-        "const STORE_KEY='hopnote_portable_v1';"
-        "let pages=[];let curTitle=null;let editing=false;"
+        "const STORE_KEY='hopnote_portable_diff_v2';"
+        "const INIT_MAP=new Map();INIT_PAGES.forEach(p=>INIT_MAP.set(p.title.toLowerCase(),p));"
+        "let dirtyMap=new Map();let pages=[];let curTitle=null;let editing=false;let isNewDraft=false;"
         "function resolveAsset(p){const k=(p||'').replace(/^\\.\\//,'').replace(/\\\\/g,'/');return ASSETS[k]||p;}"
-        "function loadPages(){const map=new Map();INIT_PAGES.forEach(p=>map.set(p.title.toLowerCase(),{...p}));"
-        "try{const saved=JSON.parse(localStorage.getItem(STORE_KEY)||'[]');saved.forEach(p=>map.set(p.title.toLowerCase(),p));}catch(e){}"
-        "pages=Array.from(map.values());}"
-        "function saveLocal(){localStorage.setItem(STORE_KEY,JSON.stringify(pages));}"
+        "function updateExpBtn(){const b=document.getElementById('expBtn');if(b)b.textContent='差分JSON書出 ('+dirtyMap.size+')';}"
+        "function saveDirty(){localStorage.setItem(STORE_KEY,JSON.stringify(Array.from(dirtyMap.values())));updateExpBtn();}"
+        "function loadPages(){const map=new Map();INIT_PAGES.forEach(p=>map.set(p.title.toLowerCase(),{...p}));dirtyMap=new Map();"
+        "try{const saved=JSON.parse(localStorage.getItem(STORE_KEY)||'[]');saved.forEach(p=>{if(!p||!p.title)return;const k=p.title.toLowerCase();const initP=INIT_MAP.get(k);if(!initP||(p.updated||0)>(initP.updated||0)){dirtyMap.set(k,p);map.set(k,p);}});}catch(e){}"
+        "pages=Array.from(map.values());saveDirty();}"
         "function findPage(t){return pages.find(p=>p.title.toLowerCase()===t.toLowerCase());}"
         "function extractLinks(p){const set=new Set();const lines=(p.body||'').split(/\\r?\\n/);let fence=false;"
         "for(let i=1;i<lines.length;i++){const l=lines[i];if(/^\\s*```/.test(l)){fence=!fence;continue;}if(fence)continue;"
@@ -3170,21 +3279,25 @@ int cs_store_export_html(const CsStore *st, const wchar_t *html_path)
         "links.forEach(hub=>{const h2=[];pages.forEach(o=>{if(!seen.has(o.title.toLowerCase())&&extractLinks(o).some(x=>x.toLowerCase()===hub.toLowerCase()))h2.push(o);});"
         "if(h2.length){out+=`<div class=\"hop-row\"><div class=\"badge h2\" onclick=\"openPage('${esc(hub)}')\">2-hop: ${esc(hub)}</div>`+h2.map(c=>`<div class=\"hcard\" onclick=\"openPage('${esc(c.title)}')\"><b>${esc(c.title)}</b><span>${esc((c.body||'').split(/\\r?\\n/).slice(1).join(' ').slice(0,60))}</span></div>`).join('')+'</div>';}});"
         "return out+'</div>';}"
-        "function showHome(){curTitle=null;editing=false;renderHome();}"
+        "function showHome(){curTitle=null;editing=false;isNewDraft=false;renderHome();}"
         "function renderHome(){const q=(document.getElementById('q').value||'').trim().toLowerCase().split(/\\s+/).filter(Boolean);"
         "const list=pages.filter(p=>q.every(k=>p.title.toLowerCase().includes(k)||(p.body||'').toLowerCase().includes(k)))"
         ".sort((a,b)=>(b.pinned-a.pinned)||(b.updated-a.updated));"
-        "document.getElementById('app').innerHTML='<div class=\"grid\">'+list.map(p=>`<div class=\"card ${p.pinned?'pin':''}\" onclick=\"openPage('${esc(p.title)}')\"><h3>${esc(p.title)}</h3><p>${esc((p.body||'').split(/\\r?\\n/).slice(1).join(' ').slice(0,100))}</p></div>`).join('')+'</div>';}"
-        "function openPage(t){let p=findPage(t);if(!p){p={title:t,body:t+'\\n',pinned:0,updated:Math.floor(Date.now()/1000)};pages.push(p);saveLocal();editing=true;}else{editing=false;}curTitle=p.title;renderPage();}"
+        "document.getElementById('app').innerHTML='<div class=\"grid\">'+list.map(p=>`<div class=\"card ${p.pinned?'pin':''} ${dirtyMap.has(p.title.toLowerCase())?'mod':''}\" onclick=\"openPage('${esc(p.title)}')\"><h3>${esc(p.title)}</h3><p>${esc((p.body||'').split(/\\r?\\n/).slice(1).join(' ').slice(0,100))}</p></div>`).join('')+'</div>';}"
+        "function openPage(t){let p=findPage(t);if(!p){isNewDraft=true;curTitle=t;editing=true;}else{isNewDraft=false;curTitle=p.title;editing=false;}renderPage();}"
         "function openOrNew(v){v=(v||'').trim();if(v)openPage(v);}"
         "function newPage(){const t=prompt('ページタイトル',new Date().toISOString().slice(0,16).replace('T',' '));if(t&&t.trim())openPage(t.trim());}"
-        "function renderPage(){const p=findPage(curTitle);if(!p){showHome();return;}"
-        "if(editing){document.getElementById('app').innerHTML=`<div class=\"bar\"><button class=\"pri\" onclick=\"saveEdit()\">保存して閲覧</button><button onclick=\"editing=false;renderPage()\">キャンセル</button></div><textarea id=\"ed\">${esc(p.body||'')}</textarea>`+renderHops(p);}"
+        "function cancelEdit(){if(isNewDraft){showHome();}else{editing=false;renderPage();}}"
+        "function renderPage(){const p=isNewDraft?{title:curTitle,body:curTitle+'\\n',pinned:0,updated:Math.floor(Date.now()/1000)}:findPage(curTitle);if(!p){showHome();return;}"
+        "if(editing){document.getElementById('app').innerHTML=`<div class=\"bar\"><button class=\"pri\" onclick=\"saveEdit()\">保存して閲覧</button><button onclick=\"cancelEdit()\">キャンセル</button></div><textarea id=\"ed\">${esc(p.body||'')}</textarea>`+renderHops(p);}"
         "else{document.getElementById('app').innerHTML=`<div class=\"bar\"><button class=\"pri\" onclick=\"editing=true;renderPage()\">編集</button><button onclick=\"showHome()\">一覧へ</button></div><div class=\"page\"><h1>${esc(p.title)}</h1>${renderBody(p.body||'')}</div>`+renderHops(p);}}"
-        "function saveEdit(){const p=findPage(curTitle);if(!p)return;const val=document.getElementById('ed').value;const first=(val.split(/\\r?\\n/)[0]||p.title).replace(/^#+\\s+/,'').trim()||p.title;"
-        "p.title=first;p.body=val;p.updated=Math.floor(Date.now()/1000);curTitle=p.title;saveLocal();editing=false;renderPage();}"
-        "function exportJson(){const data={pages:pages.map(p=>({title:p.title,updated:p.updated,lines:(p.body||'').split(/\\r?\\n/)}))};"
-        "const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='hopnote-mobile.json';a.click();}"
+        "function saveEdit(){const val=document.getElementById('ed').value;let p=isNewDraft?null:findPage(curTitle);const oldKey=p?p.title.toLowerCase():null;"
+        "const baseTitle=p?p.title:curTitle;const first=(val.split(/\\r?\\n/)[0]||baseTitle).replace(/^#+\\s+/,'').trim()||baseTitle;"
+        "if(!p){p={title:first,body:val,pinned:0,updated:Math.floor(Date.now()/1000)};pages.push(p);}else{p.title=first;p.body=val;p.updated=Math.floor(Date.now()/1000);}"
+        "const newKey=p.title.toLowerCase();if(oldKey&&oldKey!==newKey)dirtyMap.delete(oldKey);dirtyMap.set(newKey,p);curTitle=p.title;isNewDraft=false;saveDirty();editing=false;renderPage();}"
+        "function exportJson(all){const list=all?pages:Array.from(dirtyMap.values());if(!list.length){alert(all?'書き出すページがありません。':'変更・新規作成されたページはありません。');return;}"
+        "const data={pages:list.map(p=>({title:p.title,updated:p.updated,lines:(p.body||'').split(/\\r?\\n/)}))};"
+        "const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=all?'hopnote-mobile-all.json':'hopnote-mobile-diff.json';a.click();}"
         "function toggleTheme(){document.body.classList.toggle('dark');localStorage.setItem('cs_dark',document.body.classList.contains('dark')?'1':'0');}"
         "if(localStorage.getItem('cs_dark')==='1')document.body.classList.add('dark');loadPages();renderHome();"
         "</script></body></html>", fp);

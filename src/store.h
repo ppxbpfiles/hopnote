@@ -150,7 +150,25 @@ int  cs_store_list_attachments(const CsStore *st, const wchar_t *doc_name, wchar
 int  cs_store_move_page_to_project(CsStore *st, int idx, const wchar_t *dst_notes_dir);
 
 /* Cosense (Scrapbox) official Export JSON import & export */
+typedef enum CsImportConflictAction {
+    CS_IMPORT_OVERWRITE     = 0,
+    CS_IMPORT_SKIP          = 1,
+    CS_IMPORT_OVERWRITE_ALL = 2,
+    CS_IMPORT_SKIP_ALL      = 3,
+    CS_IMPORT_CANCEL        = 4
+} CsImportConflictAction;
+
+typedef CsImportConflictAction (*CsImportConflictFn)(
+    const wchar_t *title,
+    int64_t existing_updated,
+    int64_t incoming_updated,
+    void *user_data);
+
 int  cs_store_import_cosense_json(CsStore *st, const wchar_t *json_path, int *imported_count, int convert_to_md);
+int  cs_store_import_cosense_json_ex(CsStore *st, const wchar_t *json_path,
+                                     int *imported_count, int *skipped_count,
+                                     int convert_to_md,
+                                     CsImportConflictFn on_conflict, void *user_data);
 int  cs_store_export_cosense_json(const CsStore *st, const wchar_t *json_path, int convert_md_to_cosense);
 
 /* VaNT (Vanilla Note Taker) / generic CSV note import */

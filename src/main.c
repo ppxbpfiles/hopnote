@@ -6,6 +6,8 @@
 #include "susie_img.h"
 #include "ext_search.h"
 #include "textpack.h"
+#include "settings_dlg.h"
+#include "export_pdf.h"
 #include "version_info.h"
 #include <commctrl.h>
 
@@ -70,6 +72,9 @@ enum {
     IDC_BTN_SRCH_CLR = 1025,
     IDC_BTN_SRCH_HIST = 1026,
     IDC_BTN_CALENDAR  = 1027,
+    IDC_BTN_TOOLS     = 1028,
+    IDC_BTN_SETTINGS  = 1098,
+    IDC_FMT_MORE      = 1099,
     IDC_CMB_PROJ   = 1014,
     IDC_BTN_VIEW   = 1007,
     IDC_BTN_PIN    = 1008,
@@ -102,6 +107,15 @@ enum {
     IDC_PAD_TOP  = 1074,
     IDC_PAD_STAT = 1075,
     IDC_PAD_EDIT = 1076,
+    IDC_PAD_COL  = 1077,
+    IDC_PAD_ALP  = 1078,
+    IDC_PAD_CLS  = 1079,
+    IDC_PAD_SRCH_CLR  = 1092,
+    IDC_PAD_SRCH_HIST = 1093,
+    IDC_PAD_SRCH_EDIT = 1094,
+    IDC_PAD_SRCH_BTN  = 1095,
+    IDC_PAD_SORT      = 1096,
+    IDC_PAD_MODE      = 1097,
 
     /* WYSIWYG formatting toolbar buttons */
     IDC_FMT_MODE   = 1029,
@@ -251,6 +265,11 @@ enum {
     IDM_VIEW_HOME   = 2030,
     IDM_VIEW_BACK   = 2031,
     IDM_VIEW_FWD    = 2032,
+    IDM_VIEW_PREV_PAGE = 2190,
+    IDM_VIEW_NEXT_PAGE = 2191,
+    IDM_SEARCH_CREATE  = 2192,
+    IDM_SETTINGS_DLG   = 2193,
+    IDM_EXPORT_PDF     = 2194,
     IDM_VIEW_SPLIT  = 2033,
     IDM_VIEW_EDIT   = 2034,
     IDM_VIEW_READ   = 2035,
@@ -289,7 +308,7 @@ typedef struct ProjectEntry {
 
 typedef struct App {
     HWND        hwnd;
-    HWND        h_proj, h_tree_btn, h_home, h_back, h_fwd, h_srch, h_srch_clr, h_srch_hist, h_sort, h_list_btn, h_cal_btn, h_new, h_img, h_grep, h_filer, h_howm, h_clip_btn, h_pad_btn, h_view, h_pin, h_theme, h_help_btn, h_status;
+    HWND        h_proj, h_tree_btn, h_home, h_back, h_fwd, h_srch, h_srch_clr, h_srch_hist, h_sort, h_list_btn, h_cal_btn, h_new, h_img, h_grep, h_filer, h_howm, h_clip_btn, h_pad_btn, h_view, h_pin, h_theme, h_help_btn, h_tools_btn, h_set_btn, h_fmt_more, h_status;
     HWND        h_tt;
     HWND        h_tree;
     HIMAGELIST  h_tree_iml;
@@ -359,12 +378,32 @@ typedef struct App {
     int         clip_watch;      /* 1=auto-scrap clipboard on Ctrl+C in other apps */
     DWORD       last_clip_seq;
     int         tray_minimize;   /* 1=close button minimizes to tray */
+    int         search_enter_create; /* 1=Enter in search box creates new page when no match */
     int         force_exit;
     int         tray_added;
     HWND        h_pad_wnd, h_pad_prev, h_pad_next, h_pad_new, h_pad_drop, h_pad_top, h_pad_stat, h_pad_edit;
+    HWND        h_pad_col, h_pad_alp, h_pad_cls, h_pad_srch_btn, h_pad_sort, h_pad_srch_edit, h_pad_srch_clr, h_pad_srch_hist, h_pad_tt;
+    int         pad_color;      /* 0..5 sticky note color palette */
+    int         pad_alpha;      /* 0=100%, 1=93%, 2=82% */
+    int         pad_x, pad_y, pad_w, pad_h;
+    HBRUSH      hbr_pad_hdr;
+    HBRUSH      hbr_pad_body;
     HBRUSH      hbr_pad_bg;
     WNDPROC     orig_pad_edit_proc;
     int         pad_topmost;
+    int         pad_minimal;     /* 1=pinned desktop sticky look (hide header buttons) */
+    int         pad_edit_mode;   /* 0=rendered preview, 1=plain text edit */
+    int         pad_sort;        /* 0=updated,1=created,2=title,3=links,4=recent */
+    int         pad_srch_open;
+    wchar_t     pad_query[256];
+    int         pad_scroll;
+    int         pad_content_h;
+    int         pad_sb_drag;
+    int         pad_sb_drag_y0;
+    int         pad_sb_scroll0;
+    RECT        pad_sb_rc;
+    RECT        pad_sb_thumb_rc;
+    CsHitList   pad_hits;
     int         pad_is_new;
     int         pad_pos;
     int        *pad_order;
@@ -409,8 +448,10 @@ typedef struct App {
     int         grid_content_h;
     int         prev_scroll;
     int         prev_content_h;
+    int         prev_sb_drag;
     int         hops_scroll;
     int         hops_content_h;
+    int         hops_sb_drag;
 
     /* Hit test caches & hover */
     CsHitList   grid_hits;
@@ -546,7 +587,20 @@ static void load_ini(wchar_t *notes_dir, size_t cap)
     g_app.tree_w = (int)GetPrivateProfileIntW(L"hopnote", L"TreeWidth", 220, ini);
     if (g_app.tree_w < 140 || g_app.tree_w > 500) g_app.tree_w = 220;
     g_app.tray_minimize = GetPrivateProfileIntW(L"hopnote", L"TrayMinimize", 1, ini) ? 1 : 0;
+    g_app.search_enter_create = GetPrivateProfileIntW(L"hopnote", L"SearchEnterCreate", 0, ini) ? 1 : 0;
     g_app.pad_topmost = GetPrivateProfileIntW(L"hopnote", L"PadTopmost", 1, ini) ? 1 : 0;
+    g_app.pad_color   = GetPrivateProfileIntW(L"hopnote", L"PadColor", 0, ini);
+    if (g_app.pad_color < 0 || g_app.pad_color > 5) g_app.pad_color = 0;
+    g_app.pad_alpha   = GetPrivateProfileIntW(L"hopnote", L"PadAlpha", 1, ini);
+    if (g_app.pad_alpha < 0 || g_app.pad_alpha > 2) g_app.pad_alpha = 1;
+    g_app.pad_sort    = GetPrivateProfileIntW(L"hopnote", L"PadSort", CS_SORT_UPDATED, ini);
+    if (g_app.pad_sort < 0 || g_app.pad_sort > 4) g_app.pad_sort = CS_SORT_UPDATED;
+    g_app.pad_x       = GetPrivateProfileIntW(L"hopnote", L"PadX", -99999, ini);
+    g_app.pad_y       = GetPrivateProfileIntW(L"hopnote", L"PadY", -99999, ini);
+    g_app.pad_w       = GetPrivateProfileIntW(L"hopnote", L"PadW", 340, ini);
+    g_app.pad_h       = GetPrivateProfileIntW(L"hopnote", L"PadH", 380, ini);
+    if (g_app.pad_w < 220) g_app.pad_w = 340;
+    if (g_app.pad_h < 180) g_app.pad_h = 380;
 
     raw[0] = L'\0';
     GetPrivateProfileStringW(L"hopnote", L"NotesDir", L"", raw, MAX_PATH * 2, ini);
@@ -622,7 +676,20 @@ static void save_ini(void)
     _snwprintf(num, 15, L"%d", g_app.tree_w);
     WritePrivateProfileStringW(L"hopnote", L"TreeWidth", num, ini);
     WritePrivateProfileStringW(L"hopnote", L"TrayMinimize", g_app.tray_minimize ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"hopnote", L"SearchEnterCreate", g_app.search_enter_create ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"hopnote", L"PadTopmost",   g_app.pad_topmost   ? L"1" : L"0", ini);
+    {
+        wchar_t pb[32];
+        _snwprintf(pb, 31, L"%d", g_app.pad_color); WritePrivateProfileStringW(L"hopnote", L"PadColor", pb, ini);
+        _snwprintf(pb, 31, L"%d", g_app.pad_alpha); WritePrivateProfileStringW(L"hopnote", L"PadAlpha", pb, ini);
+        _snwprintf(pb, 31, L"%d", g_app.pad_sort);  WritePrivateProfileStringW(L"hopnote", L"PadSort",  pb, ini);
+        if (g_app.pad_x > -90000 && g_app.pad_y > -90000) {
+            _snwprintf(pb, 31, L"%d", g_app.pad_x); WritePrivateProfileStringW(L"hopnote", L"PadX", pb, ini);
+            _snwprintf(pb, 31, L"%d", g_app.pad_y); WritePrivateProfileStringW(L"hopnote", L"PadY", pb, ini);
+        }
+        _snwprintf(pb, 31, L"%d", g_app.pad_w); WritePrivateProfileStringW(L"hopnote", L"PadW", pb, ini);
+        _snwprintf(pb, 31, L"%d", g_app.pad_h); WritePrivateProfileStringW(L"hopnote", L"PadH", pb, ini);
+    }
     to_portable_path(exe_dir, g_app.store.notes_dir, rel, MAX_PATH * 2);
     WritePrivateProfileStringW(L"hopnote", L"NotesDir", rel, ini);
     WritePrivateProfileStringW(L"hopnote", L"ExternalEditor", g_app.ext_editor, ini);
@@ -707,6 +774,9 @@ static void append_move_to_project_submenu(HMENU parent);
 static void do_attach_file_dialog(void);
 static int  resolve_ext_editor_target_page(void);
 static void refresh_tree(void);
+static void add_toolbar_tooltip(HWND hTT, HWND hOwner, HWND hCtrl, const wchar_t *text);
+static void filter_hist_add(const wchar_t *raw_q);
+
 static void show_pad_window(void);
 static void pad_refresh_order(void);
 static void scrap_from_clipboard(int silent);
@@ -2817,6 +2887,7 @@ static void show_cheatsheet_window(void)
         L"  Ctrl+Alt+H     : \u3069\u306E\u30A8\u30C7\u30A3\u30BF\u304B\u3089\u3067\u3082\u3053\u306E\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8\u3092\u547C\u51FA\r\n"
         L"  Ctrl+E         : \u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F (\u30AB\u30FC\u30C9/Shift+\u30AF\u30EA\u30C3\u30AF\u5BFE\u5FDC)\r\n"
         L"  Alt+\u2190 / \u2192     : \u95B2\u89A7\u5C65\u6B74\u306E\u623B\u308B\u30FB\u9032\u3080\r\n"
+        L"  Ctrl+\u2191 / \u2193    : \u4E00\u89A7\u9806\u3067\u524D\u30FB\u6B21\u306E\u30DA\u30FC\u30B8\u3078\u79FB\u52D5 (Ctrl+PgUp/PgDn \u3082\u53EF)\r\n"
         L"  Esc / F5 / F1  : \u30DB\u30FC\u30E0\u3078\u623B\u308B / \u518D\u8AAD\u8FBC / \u3053\u306E\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 (Ctrl+/)\r\n"
         L"\r\n"
         L"\u25A0 \u30B3\u30DE\u30F3\u30C9\u30E9\u30A4\u30F3 (CLI)\r\n"
@@ -3748,27 +3819,34 @@ static void scrap_from_clipboard(int silent)
  * ------------------------------------------------------------------------- */
 static void pad_update_stat(void)
 {
-    wchar_t buf[96];
+    wchar_t buf[128];
+    const wchar_t *pname = (g_app.cur_proj >= 0 && g_app.cur_proj < g_app.proj_cnt)
+                           ? g_app.projects[g_app.cur_proj].name : L"";
     if (!g_app.h_pad_stat) return;
     if (g_app.pad_is_new) {
-        _snwprintf(buf, 95, L"\u65B0\u898F\u306E\u7D19 (Ctrl+Enter\u3067\u653E\u308A\u8FBC\u3080)");
+        _snwprintf(buf, 127, L"[%ls] %ls\u25BE", pname, TR(L"\u65B0\u898F", L"New"));
     } else if (g_app.pad_order_cnt > 0 && g_app.pad_pos >= 0 && g_app.pad_pos < g_app.pad_order_cnt) {
-        _snwprintf(buf, 95, L"%d / %d", g_app.pad_pos + 1, g_app.pad_order_cnt);
+        _snwprintf(buf, 127, L"[%ls] %d/%d\u25BE", pname, g_app.pad_pos + 1, g_app.pad_order_cnt);
     } else {
-        _snwprintf(buf, 95, L"0 / 0");
+        _snwprintf(buf, 127, L"[%ls] 0/0\u25BE", pname);
     }
-    buf[95] = L'\0';
+    buf[127] = L'\0';
     SetWindowTextW(g_app.h_pad_stat, buf);
 }
+
+static void pad_layout(HWND hwnd);
 
 static void pad_load_current(void)
 {
     if (!g_app.h_pad_edit) return;
+    g_app.pad_scroll = 0;
     if (g_app.pad_is_new) {
+        g_app.pad_edit_mode = 1;
         SetWindowTextW(g_app.h_pad_edit, L"");
         SetWindowTextW(g_app.h_pad_wnd, L"HopNote \u7D19\u675F\u4ED8\u7B8B - \u65B0\u898F");
     } else if (g_app.pad_order && g_app.pad_pos >= 0 && g_app.pad_pos < g_app.pad_order_cnt) {
         int pidx = g_app.pad_order[g_app.pad_pos];
+        g_app.pad_edit_mode = 0;
         if (pidx >= 0 && pidx < g_app.store.count) {
             wchar_t wt[300];
             SetWindowTextW(g_app.h_pad_edit, g_app.store.pages[pidx].body ? g_app.store.pages[pidx].body : L"");
@@ -3778,6 +3856,10 @@ static void pad_load_current(void)
         }
     }
     pad_update_stat();
+    if (g_app.h_pad_wnd && IsWindow(g_app.h_pad_wnd)) {
+        pad_layout(g_app.h_pad_wnd);
+        InvalidateRect(g_app.h_pad_wnd, NULL, TRUE);
+    }
 }
 
 static void pad_refresh_order(void)
@@ -3789,7 +3871,7 @@ static void pad_refresh_order(void)
         g_app.pad_order_cnt = 0;
         return;
     }
-    g_app.pad_order_cnt = cs_store_query(&g_app.store, L"", CS_SORT_UPDATED, g_app.pad_order, n > 0 ? n : 1);
+    g_app.pad_order_cnt = cs_store_query(&g_app.store, g_app.pad_query, g_app.pad_sort, g_app.pad_order, n > 0 ? n : 1);
     if (g_app.pad_pos >= g_app.pad_order_cnt) g_app.pad_pos = g_app.pad_order_cnt > 0 ? g_app.pad_order_cnt - 1 : 0;
     if (g_app.h_pad_wnd && IsWindowVisible(g_app.h_pad_wnd) && !g_app.pad_is_new)
         pad_load_current();
@@ -3879,7 +3961,15 @@ static LRESULT CALLBACK pad_edit_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             return 0;
         }
         if (wParam == VK_ESCAPE) {
-            ShowWindow(g_app.h_pad_wnd, SW_HIDE);
+            if (!g_app.pad_is_new) {
+                pad_save_and_drop(0);
+                g_app.pad_edit_mode = 0;
+                pad_layout(g_app.h_pad_wnd);
+                InvalidateRect(g_app.h_pad_wnd, NULL, TRUE);
+                SetFocus(g_app.h_pad_wnd);
+            } else {
+                ShowWindow(g_app.h_pad_wnd, SW_HIDE);
+            }
             return 0;
         }
     }
@@ -3890,20 +3980,161 @@ static LRESULT CALLBACK pad_edit_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
     return CallWindowProcW(g_app.orig_pad_edit_proc, hwnd, msg, wParam, lParam);
 }
 
+typedef struct PadPalette {
+    COLORREF accent;
+    COLORREF header;
+    COLORREF body;
+    COLORREF text;
+    COLORREF border;
+    COLORREF fold;
+    COLORREF stack1;
+    COLORREF stack2;
+} PadPalette;
+
+static const PadPalette g_pad_palettes[6] = {
+    /* 0: Warm Cream (Classic Sticky Yellow) */
+    { RGB(217, 167, 38),  RGB(246, 230, 146), RGB(255, 248, 200), RGB(42, 36, 22),   RGB(205, 184, 108), RGB(230, 208, 122), RGB(242, 230, 170), RGB(226, 212, 148) },
+    /* 1: Mint Paper */
+    { RGB(47, 158, 104),  RGB(192, 235, 214), RGB(228, 248, 237), RGB(24, 44, 34),   RGB(145, 204, 176), RGB(166, 222, 195), RGB(206, 238, 221), RGB(184, 224, 204) },
+    /* 2: Sky Note */
+    { RGB(47, 125, 209),  RGB(194, 223, 250), RGB(229, 242, 254), RGB(22, 36, 54),   RGB(148, 188, 228), RGB(170, 208, 244), RGB(208, 230, 250), RGB(186, 216, 244) },
+    /* 3: Sakura */
+    { RGB(214, 90, 134),  RGB(248, 208, 221), RGB(253, 235, 241), RGB(50, 26, 36),   RGB(224, 168, 188), RGB(238, 186, 204), RGB(246, 218, 228), RGB(234, 198, 212) },
+    /* 4: Charcoal Dark (Modern Dark Sticky) */
+    { RGB(90, 169, 255),  RGB(28, 32, 41),    RGB(38, 43, 54),    RGB(232, 236, 244),RGB(66, 74, 92),    RGB(56, 64, 80),    RGB(30, 34, 43),    RGB(22, 26, 33) },
+    /* 5: Kraft Slate */
+    { RGB(156, 107, 59),  RGB(226, 206, 184), RGB(243, 231, 216), RGB(44, 33, 23),   RGB(192, 168, 142), RGB(212, 188, 162), RGB(232, 216, 198), RGB(216, 198, 178) },
+};
+
+static const PadPalette *pad_cur_palette(void)
+{
+    int idx = g_app.pad_color;
+    if (idx < 0 || idx > 5) idx = 0;
+    return &g_pad_palettes[idx];
+}
+
+static void pad_apply_style(HWND hwnd)
+{
+    const PadPalette *pal = pad_cur_palette();
+    BYTE alpha = (g_app.pad_alpha == 0) ? 255 : ((g_app.pad_alpha == 1) ? 238 : 208);
+    if (g_app.hbr_pad_hdr)  DeleteObject(g_app.hbr_pad_hdr);
+    if (g_app.hbr_pad_body) DeleteObject(g_app.hbr_pad_body);
+    g_app.hbr_pad_hdr  = CreateSolidBrush(pal->header);
+    g_app.hbr_pad_body = CreateSolidBrush(pal->body);
+    if (hwnd && IsWindow(hwnd)) {
+        HWND btns[] = {
+            g_app.h_pad_prev, g_app.h_pad_next, g_app.h_pad_new, g_app.h_pad_drop,
+            g_app.h_pad_srch_btn, g_app.h_pad_sort, g_app.h_pad_col, g_app.h_pad_alp,
+            g_app.h_pad_top, g_app.h_pad_cls, g_app.h_pad_srch_clr, g_app.h_pad_srch_hist,
+            g_app.h_pad_stat, g_app.h_pad_edit
+        };
+        int bi;
+        SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+        InvalidateRect(hwnd, NULL, TRUE);
+        for (bi = 0; bi < (int)(sizeof(btns) / sizeof(btns[0])); bi++) {
+            if (btns[bi] && IsWindow(btns[bi]))
+                InvalidateRect(btns[bi], NULL, TRUE);
+        }
+    }
+}
+
 static void pad_layout(HWND hwnd)
 {
     RECT rc;
     int cw, ch;
+    int hdr_h = g_app.pad_minimal ? 26 : 42;
+    int srch_h = (!g_app.pad_minimal && g_app.pad_srch_open) ? 26 : 0;
+    int body_top = hdr_h + srch_h;
+    int btn_y = 14;
+    int stat_x = 154;
+    int right_x;
+    int show = g_app.pad_minimal ? SW_HIDE : SW_SHOW;
     GetClientRect(hwnd, &rc);
     cw = rc.right - rc.left;
     ch = rc.bottom - rc.top;
-    MoveWindow(g_app.h_pad_prev, 4, 4, 24, 22, TRUE);
-    MoveWindow(g_app.h_pad_next, 30, 4, 24, 22, TRUE);
-    MoveWindow(g_app.h_pad_new,  58, 4, 24, 22, TRUE);
-    MoveWindow(g_app.h_pad_drop, 86, 4, 68, 22, TRUE);
-    MoveWindow(g_app.h_pad_top,  cw - 30, 4, 26, 22, TRUE);
-    MoveWindow(g_app.h_pad_stat, 158, 7, cw - 192 > 40 ? cw - 192 : 40, 18, TRUE);
-    MoveWindow(g_app.h_pad_edit, 0, 30, cw, ch - 30 > 40 ? ch - 30 : 40, TRUE);
+    right_x = cw - 6;
+
+    ShowWindow(g_app.h_pad_prev, show);
+    ShowWindow(g_app.h_pad_next, show);
+    ShowWindow(g_app.h_pad_new,  show);
+    ShowWindow(g_app.h_pad_drop, show);
+    if (g_app.h_pad_srch_btn) ShowWindow(g_app.h_pad_srch_btn, show);
+    if (g_app.h_pad_sort)     ShowWindow(g_app.h_pad_sort, show);
+    ShowWindow(g_app.h_pad_cls,  SW_HIDE);
+    ShowWindow(g_app.h_pad_top,  show);
+    ShowWindow(g_app.h_pad_alp,  SW_HIDE);
+    ShowWindow(g_app.h_pad_col,  SW_HIDE);
+    ShowWindow(g_app.h_pad_stat, show);
+    if (g_app.h_pad_srch_edit) {
+        int sshow = (srch_h > 0) ? SW_SHOW : SW_HIDE;
+        ShowWindow(g_app.h_pad_srch_edit, sshow);
+        if (g_app.h_pad_srch_clr)  ShowWindow(g_app.h_pad_srch_clr, sshow);
+        if (g_app.h_pad_srch_hist) ShowWindow(g_app.h_pad_srch_hist, sshow);
+        if (srch_h > 0) {
+            int ew = cw - 16 - 44;
+            if (ew < 60) ew = 60;
+            MoveWindow(g_app.h_pad_srch_edit, 8, hdr_h + 2, ew, 22, TRUE);
+            if (g_app.h_pad_srch_clr)  MoveWindow(g_app.h_pad_srch_clr,  8 + ew + 2,  hdr_h + 2, 20, 22, TRUE);
+            if (g_app.h_pad_srch_hist) MoveWindow(g_app.h_pad_srch_hist, 8 + ew + 24, hdr_h + 2, 20, 22, TRUE);
+        }
+    }
+
+    if (!g_app.pad_minimal) {
+        MoveWindow(g_app.h_pad_prev, 6,  btn_y, 22, 22, TRUE);
+        MoveWindow(g_app.h_pad_next, 30, btn_y, 22, 22, TRUE);
+        MoveWindow(g_app.h_pad_new,  54, btn_y, 22, 22, TRUE);
+        MoveWindow(g_app.h_pad_drop, 78, btn_y, 22, 22, TRUE);
+        if (g_app.h_pad_srch_btn) MoveWindow(g_app.h_pad_srch_btn, 102, btn_y, 22, 22, TRUE);
+        if (g_app.h_pad_sort)     MoveWindow(g_app.h_pad_sort,     126, btn_y, 22, 22, TRUE);
+
+        MoveWindow(g_app.h_pad_top, right_x - 22, btn_y, 22, 22, TRUE); right_x -= 26;
+
+        MoveWindow(g_app.h_pad_stat, stat_x, btn_y + 3,
+                   right_x - stat_x > 24 ? right_x - stat_x : 24, 18, TRUE);
+    }
+    ShowWindow(g_app.h_pad_edit, g_app.pad_edit_mode ? SW_SHOW : SW_HIDE);
+    if (g_app.pad_edit_mode) {
+        MoveWindow(g_app.h_pad_edit, 8, body_top + 2,
+                   cw - 16 > 40 ? cw - 16 : 40,
+                   ch - body_top - 14 > 40 ? ch - body_top - 14 : 40, TRUE);
+    }
+}
+
+static void pad_draw_pushpin(HDC hdc, int cx, int cy, int pinned)
+{
+    HPEN p_sh, p_pin, op;
+    HBRUSH b_sh, b_head, b_hi, ob;
+
+    /* Shadow on paper */
+    p_sh = CreatePen(PS_SOLID, 1, RGB(120, 110, 95));
+    b_sh = CreateSolidBrush(RGB(130, 120, 105));
+    op = SelectObject(hdc, p_sh);
+    ob = SelectObject(hdc, b_sh);
+    Ellipse(hdc, cx - 4, cy - 2, cx + 8, cy + 8);
+    SelectObject(hdc, op);
+    SelectObject(hdc, ob);
+    DeleteObject(p_sh);
+    DeleteObject(b_sh);
+
+    /* Pin head (bright crimson when pinned on top, muted slate when unpinned) */
+    p_pin  = CreatePen(PS_SOLID, 1, pinned ? RGB(150, 28, 36) : RGB(115, 122, 134));
+    b_head = CreateSolidBrush(pinned ? RGB(224, 58, 66) : RGB(168, 175, 186));
+    op = SelectObject(hdc, p_pin);
+    ob = SelectObject(hdc, b_head);
+    Ellipse(hdc, cx - 7, cy - 7, cx + 7, cy + 7);
+    SelectObject(hdc, op);
+    SelectObject(hdc, ob);
+    DeleteObject(p_pin);
+    DeleteObject(b_head);
+
+    /* Glossy highlight dot */
+    b_hi = CreateSolidBrush(pinned ? RGB(255, 185, 188) : RGB(225, 230, 236));
+    op = SelectObject(hdc, GetStockObject(NULL_PEN));
+    ob = SelectObject(hdc, b_hi);
+    Ellipse(hdc, cx - 4, cy - 5, cx + 1, cy);
+    SelectObject(hdc, op);
+    SelectObject(hdc, ob);
+    DeleteObject(b_hi);
 }
 
 static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -3911,13 +4142,591 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     switch (msg) {
     case WM_SIZE:
         pad_layout(hwnd);
+        InvalidateRect(hwnd, NULL, FALSE);
         return 0;
+    case WM_EXITSIZEMOVE: {
+        RECT wr;
+        if (GetWindowRect(hwnd, &wr)) {
+            g_app.pad_x = wr.left;
+            g_app.pad_y = wr.top;
+            g_app.pad_w = wr.right - wr.left;
+            g_app.pad_h = wr.bottom - wr.top;
+            save_ini();
+        }
+        return 0;
+    }
+    case WM_NCHITTEST: {
+        POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+        RECT wr;
+        int lx, ly, w, h;
+        int hdr_h = g_app.pad_minimal ? 26 : 42;
+        const int b = 6;
+        GetWindowRect(hwnd, &wr);
+        lx = pt.x - wr.left;
+        ly = pt.y - wr.top;
+        w = wr.right - wr.left;
+        h = wr.bottom - wr.top;
+
+        if (lx >= w - 12 && ly >= h - 12) return HTBOTTOMRIGHT;
+        if (lx < b && ly < b)             return HTTOPLEFT;
+        if (lx >= w - b && ly < b)        return HTTOPRIGHT;
+        if (lx < b && ly >= h - b)        return HTBOTTOMLEFT;
+        if (lx < b)                       return HTLEFT;
+        if (lx >= w - 4)                  return HTRIGHT;
+        if (ly < b)                       return HTTOP;
+        if (ly >= h - b)                  return HTBOTTOM;
+        /* Keep top-center pushpin clickable as client area */
+        if (ly < 22 && lx >= w / 2 - 12 && lx <= w / 2 + 12)
+            return HTCLIENT;
+        if (ly < hdr_h)                   return HTCAPTION;
+        return HTCLIENT;
+    }
+    case WM_LBUTTONDOWN: {
+        int x = (short)LOWORD(lParam);
+        int y = (short)HIWORD(lParam);
+        POINT pt = { x, y };
+        if (!g_app.pad_edit_mode && !IsRectEmpty(&g_app.pad_sb_rc) && PtInRect(&g_app.pad_sb_rc, pt)) {
+            int track_h = g_app.pad_sb_rc.bottom - g_app.pad_sb_rc.top;
+            int thumb_h = g_app.pad_sb_thumb_rc.bottom - g_app.pad_sb_thumb_rc.top;
+            int view_h = track_h;
+            int max_s = g_app.pad_content_h - view_h;
+            if (max_s < 1) max_s = 1;
+            if (!PtInRect(&g_app.pad_sb_thumb_rc, pt) && track_h > thumb_h) {
+                int rel = y - g_app.pad_sb_rc.top - thumb_h / 2;
+                if (rel < 0) rel = 0;
+                if (rel > track_h - thumb_h) rel = track_h - thumb_h;
+                g_app.pad_scroll = (int)((int64_t)rel * max_s / (track_h - thumb_h));
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            g_app.pad_sb_drag = 1;
+            g_app.pad_sb_drag_y0 = y;
+            g_app.pad_sb_scroll0 = g_app.pad_scroll;
+            SetCapture(hwnd);
+            return 0;
+        }
+        break;
+    }
+    case WM_MOUSEMOVE:
+        if (g_app.pad_sb_drag && (wParam & MK_LBUTTON)) {
+            int y = (short)HIWORD(lParam);
+            int track_h = g_app.pad_sb_rc.bottom - g_app.pad_sb_rc.top;
+            int thumb_h = g_app.pad_sb_thumb_rc.bottom - g_app.pad_sb_thumb_rc.top;
+            int max_s = g_app.pad_content_h - track_h;
+            if (max_s > 0 && track_h > thumb_h) {
+                int dy = y - g_app.pad_sb_drag_y0;
+                int ns = g_app.pad_sb_scroll0 + (int)((int64_t)dy * max_s / (track_h - thumb_h));
+                if (ns < 0) ns = 0;
+                if (ns > max_s) ns = max_s;
+                if (ns != g_app.pad_scroll) {
+                    g_app.pad_scroll = ns;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            }
+            return 0;
+        }
+        break;
+    case WM_CAPTURECHANGED:
+        g_app.pad_sb_drag = 0;
+        return 0;
+    case WM_LBUTTONUP: {
+        int x = (short)LOWORD(lParam);
+        int y = (short)HIWORD(lParam);
+        RECT rc;
+        if (g_app.pad_sb_drag) {
+            g_app.pad_sb_drag = 0;
+            if (GetCapture() == hwnd) ReleaseCapture();
+            return 0;
+        }
+        GetClientRect(hwnd, &rc);
+        if (y < 22 && x >= (rc.right / 2) - 12 && x <= (rc.right / 2) + 12) {
+            SendMessageW(hwnd, WM_COMMAND, IDC_PAD_TOP, 0);
+            return 0;
+        }
+        if (!g_app.pad_edit_mode) {
+            int hi = cs_hit_test(&g_app.pad_hits, x, y);
+            if (hi >= 0) {
+                const CsHitItem *it = &g_app.pad_hits.items[hi];
+                if (it->kind == 1 && it->target[0]) {
+                    int idx = cs_store_find(&g_app.store, it->target);
+                    if (idx >= 0) {
+                        int k;
+                        for (k = 0; k < g_app.pad_order_cnt; k++) {
+                            if (g_app.pad_order[k] == idx) {
+                                g_app.pad_is_new = 0;
+                                g_app.pad_pos = k;
+                                pad_load_current();
+                                return 0;
+                            }
+                        }
+                    }
+                } else if (it->kind == 2 && it->target[0]) {
+                    ShellExecuteW(hwnd, L"open", it->target, NULL, NULL, SW_SHOWNORMAL);
+                    return 0;
+                } else if (it->kind == 3 && it->target[0]) {
+                    ShellExecuteW(hwnd, L"open", it->target, NULL, NULL, SW_SHOWNORMAL);
+                    return 0;
+                }
+            }
+        }
+        break;
+    }
+    case WM_LBUTTONDBLCLK: {
+        int y = (short)HIWORD(lParam);
+        int hdr_h = g_app.pad_minimal ? 26 : 42;
+        if (y >= hdr_h && !g_app.pad_edit_mode) {
+            g_app.pad_edit_mode = 1;
+            pad_layout(hwnd);
+            SetFocus(g_app.h_pad_edit);
+            InvalidateRect(hwnd, NULL, TRUE);
+            return 0;
+        }
+        break;
+    }
+    case WM_MOUSEWHEEL:
+        if (!g_app.pad_edit_mode) {
+            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            RECT rc;
+            int hdr_h = g_app.pad_minimal ? 26 : 42;
+            int view_h, max_s;
+            GetClientRect(hwnd, &rc);
+            view_h = (rc.bottom - rc.top) - hdr_h - 10;
+            if (view_h < 40) view_h = 40;
+            max_s = g_app.pad_content_h - view_h;
+            if (max_s < 0) max_s = 0;
+            g_app.pad_scroll -= (delta / 120) * 48;
+            if (g_app.pad_scroll < 0) g_app.pad_scroll = 0;
+            if (g_app.pad_scroll > max_s) g_app.pad_scroll = max_s;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        break;
+    case WM_KEYDOWN:
+        if (!g_app.pad_edit_mode) {
+            if (wParam == VK_LEFT)  { SendMessageW(hwnd, WM_COMMAND, IDC_PAD_PREV, 0); return 0; }
+            if (wParam == VK_RIGHT) { SendMessageW(hwnd, WM_COMMAND, IDC_PAD_NEXT, 0); return 0; }
+            if (wParam == VK_RETURN || wParam == 'E') {
+                g_app.pad_edit_mode = 1;
+                pad_layout(hwnd);
+                SetFocus(g_app.h_pad_edit);
+                InvalidateRect(hwnd, NULL, TRUE);
+                return 0;
+            }
+            if (wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+                SendMessageW(hwnd, WM_COMMAND, IDC_PAD_SRCH_BTN, 0);
+                return 0;
+            }
+            if (wParam == VK_ESCAPE) {
+                if (g_app.pad_srch_open) {
+                    SendMessageW(hwnd, WM_COMMAND, IDC_PAD_SRCH_BTN, 0);
+                    return 0;
+                }
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
+        }
+        break;
+    case WM_NCLBUTTONDBLCLK:
+        if (wParam == HTCAPTION) {
+            g_app.pad_minimal = !g_app.pad_minimal;
+            pad_layout(hwnd);
+            InvalidateRect(hwnd, NULL, TRUE);
+            return 0;
+        }
+        break;
+    case WM_NCRBUTTONUP:
+    case WM_RBUTTONUP: {
+        HMENU hm = CreatePopupMenu();
+        HMENU hProj = CreatePopupMenu();
+        HMENU hCol = CreatePopupMenu();
+        HMENU hAlp = CreatePopupMenu();
+        HMENU hSort = CreatePopupMenu();
+        POINT pt;
+        int cmd, i;
+        const wchar_t *cnames[6] = {
+            TR(L"\u30AF\u30EA\u30FC\u30E0 (\u9EC4)", L"Warm Cream"),
+            TR(L"\u30DF\u30F3\u30C8 (\u7DD1)", L"Mint Paper"),
+            TR(L"\u30B9\u30AB\u30A4 (\u9752)", L"Sky Note"),
+            TR(L"\u30B5\u30AF\u30E9 (\u6843)", L"Sakura"),
+            TR(L"\u30C1\u30E3\u30B3\u30FC\u30EB (\u6697)", L"Charcoal Dark"),
+            TR(L"\u30AF\u30E9\u30D5\u30C8 (\u8336)", L"Kraft Slate")
+        };
+        const wchar_t *anames[3] = {
+            TR(L"\u4E0D\u900F\u660E (100%)", L"Opaque (100%)"),
+            TR(L"\u5C11\u3057\u900F\u904E (93%)", L"Slightly Transparent (93%)"),
+            TR(L"\u534A\u900F\u660E (82%)", L"Translucent (82%)")
+        };
+        const wchar_t *snames[5] = {
+            TR(L"\u66F4\u65B0\u65E5\u9806 (\u76F4\u8FD1\u7DE8\u96C6)", L"Updated (Most Recent)"),
+            TR(L"\u4F5C\u6210\u65E5\u9806", L"Created"),
+            TR(L"\u30BF\u30A4\u30C8\u30EB\u9806", L"Title"),
+            TR(L"\u30EA\u30F3\u30AF\u6570\u9806", L"Links"),
+            TR(L"\u6700\u8FD1\u898B\u305F\u9806", L"Recently Viewed")
+        };
+        for (i = 0; i < g_app.proj_cnt && i < 64; i++)
+            AppendMenuW(hProj, MF_STRING | (g_app.cur_proj == i ? MF_CHECKED : 0), (UINT_PTR)(400 + i), g_app.projects[i].name);
+        for (i = 0; i < 6; i++)
+            AppendMenuW(hCol, MF_STRING | (g_app.pad_color == i ? MF_CHECKED : 0), (UINT_PTR)(200 + i), cnames[i]);
+        for (i = 0; i < 3; i++)
+            AppendMenuW(hAlp, MF_STRING | (g_app.pad_alpha == i ? MF_CHECKED : 0), (UINT_PTR)(210 + i), anames[i]);
+        for (i = 0; i < 5; i++)
+            AppendMenuW(hSort, MF_STRING | (g_app.pad_sort == i ? MF_CHECKED : 0), (UINT_PTR)(220 + i), snames[i]);
+
+        AppendMenuW(hm, MF_STRING, 10, g_app.pad_edit_mode
+                    ? TR(L"\u4FDD\u5B58\u3057\u3066\u30EC\u30F3\u30C0\u30EA\u30F3\u30B0\u8868\u793A\u3078", L"Save & Switch to Rendered View")
+                    : TR(L"\u7DE8\u96C6\u30E2\u30FC\u30C9\u3078\u5207\u66FF", L"Switch to Edit Mode"));
+        AppendMenuW(hm, MF_STRING, 11, TR(L"\u65B0\u3057\u3044\u767D\u7D19\u306E\u4ED8\u7B8B", L"New Blank Sticky"));
+        AppendMenuW(hm, MF_STRING, 12, TR(L"\u30E1\u30E2\u3092\u691C\u7D22 (Ctrl+F)", L"Search Notes (Ctrl+F)"));
+        AppendMenuW(hm, MF_POPUP, (UINT_PTR)hProj, TR(L"\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u5207\u66FF", L"Switch Project"));
+        AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(hm, MF_POPUP, (UINT_PTR)hCol,  TR(L"\u4ED8\u7B8B\u306E\u8272", L"Color"));
+        AppendMenuW(hm, MF_POPUP, (UINT_PTR)hAlp,  TR(L"\u900F\u904E\u5EA6", L"Opacity"));
+        AppendMenuW(hm, MF_POPUP, (UINT_PTR)hSort, TR(L"\u4E26\u3073\u9806", L"Sort Order"));
+        AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(hm, MF_STRING | (g_app.pad_topmost ? MF_CHECKED : 0), 13,
+                    TR(L"\u6700\u524D\u9762\u306B\u30D4\u30F3\u7559\u3081", L"Pin Always on Top"));
+        AppendMenuW(hm, MF_STRING | (g_app.pad_minimal ? MF_CHECKED : 0), 14,
+                    TR(L"\u8CBC\u308A\u4ED8\u3051\u8868\u793A (\u30DC\u30BF\u30F3\u975E\u8868\u793A)", L"Minimal Pinned View (Hide Buttons)"));
+        AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(hm, MF_STRING, 15, TR(L"\u7D19\u675F\u4ED8\u7B8B\u3092\u9589\u3058\u308B", L"Close Sticky Pad"));
+
+        GetCursorPos(&pt);
+        SetForegroundWindow(hwnd);
+        cmd = (int)TrackPopupMenu(hm, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(hm);
+
+        if (cmd == 10) SendMessageW(hwnd, WM_COMMAND, IDC_PAD_MODE, 0);
+        else if (cmd == 11) SendMessageW(hwnd, WM_COMMAND, IDC_PAD_NEW, 0);
+        else if (cmd == 12) SendMessageW(hwnd, WM_COMMAND, IDC_PAD_SRCH_BTN, 0);
+        else if (cmd == 13) SendMessageW(hwnd, WM_COMMAND, IDC_PAD_TOP, 0);
+        else if (cmd == 14) { g_app.pad_minimal = !g_app.pad_minimal; pad_layout(hwnd); InvalidateRect(hwnd, NULL, TRUE); }
+        else if (cmd == 15) ShowWindow(hwnd, SW_HIDE);
+        else if (cmd >= 200 && cmd < 206) { g_app.pad_color = cmd - 200; pad_apply_style(hwnd); save_ini(); }
+        else if (cmd >= 210 && cmd < 213) { g_app.pad_alpha = cmd - 210; pad_apply_style(hwnd); save_ini(); }
+        else if (cmd >= 220 && cmd < 225) {
+            g_app.pad_sort = cmd - 220;
+            g_app.pad_is_new = 0;
+            g_app.pad_pos = 0;
+            save_ini();
+            pad_refresh_order();
+            if (g_app.pad_order_cnt > 0) pad_load_current();
+        } else if (cmd >= 400 && cmd < 400 + g_app.proj_cnt) {
+            switch_project(g_app.projects[cmd - 400].dir);
+            g_app.pad_is_new = 0;
+            g_app.pad_pos = 0;
+            pad_refresh_order();
+            if (g_app.pad_order_cnt > 0) pad_load_current();
+            else { g_app.pad_is_new = 1; pad_load_current(); }
+        }
+        return 0;
+    }
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT *dis = (const DRAWITEMSTRUCT *)lParam;
+        if (dis && dis->CtlType == ODT_BUTTON) {
+            const PadPalette *pal = pad_cur_palette();
+            int pressed = (dis->itemState & ODS_SELECTED) ? 1 : 0;
+            RECT rc = dis->rcItem;
+            HDC hdc = dis->hDC;
+            int cx = (rc.left + rc.right) / 2 + (pressed ? 1 : 0);
+            int cy = (rc.top + rc.bottom) / 2 + (pressed ? 1 : 0);
+            COLORREF fg = pal->text;
+            HBRUSH br = CreateSolidBrush(pressed ? pal->fold : pal->header);
+            HPEN pn, op;
+            HBRUSH ib, ob;
+
+            FillRect(hdc, &rc, br);
+            DeleteObject(br);
+            if (pressed) {
+                pn = CreatePen(PS_SOLID, 1, pal->border);
+                op = SelectObject(hdc, pn);
+                ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 5, 5);
+                SelectObject(hdc, op);
+                SelectObject(hdc, ob);
+                DeleteObject(pn);
+            }
+
+            if (dis->CtlID == IDC_PAD_MODE && g_app.pad_edit_mode)
+                fg = pal->accent;
+            else if (dis->CtlID == IDC_PAD_SRCH_BTN && (g_app.pad_srch_open || g_app.pad_query[0]))
+                fg = pal->accent;
+            else if (dis->CtlID == IDC_PAD_DROP)
+                fg = pal->accent;
+
+            pn = CreatePen(PS_SOLID, 1, fg);
+            ib = CreateSolidBrush(fg);
+            op = SelectObject(hdc, pn);
+            ob = SelectObject(hdc, ib);
+
+            switch (dis->CtlID) {
+            case IDC_PAD_PREV: {
+                POINT tri[3] = { { cx - 4, cy }, { cx + 3, cy - 4 }, { cx + 3, cy + 4 } };
+                Polygon(hdc, tri, 3);
+                break;
+            }
+            case IDC_PAD_NEXT: {
+                POINT tri[3] = { { cx + 4, cy }, { cx - 3, cy - 4 }, { cx - 3, cy + 4 } };
+                Polygon(hdc, tri, 3);
+                break;
+            }
+            case IDC_PAD_NEW: {
+                HPEN p2 = CreatePen(PS_SOLID, 2, fg);
+                SelectObject(hdc, p2);
+                MoveToEx(hdc, cx - 5, cy, NULL); LineTo(hdc, cx + 6, cy);
+                MoveToEx(hdc, cx, cy - 5, NULL); LineTo(hdc, cx, cy + 6);
+                SelectObject(hdc, pn);
+                DeleteObject(p2);
+                break;
+            }
+            case IDC_PAD_DROP: {
+                /* Tray + downward arrow ("drop/save into project") */
+                HPEN p2 = CreatePen(PS_SOLID, 2, fg);
+                SelectObject(hdc, p2);
+                MoveToEx(hdc, cx, cy - 6, NULL); LineTo(hdc, cx, cy + 2);
+                MoveToEx(hdc, cx - 3, cy - 1, NULL); LineTo(hdc, cx, cy + 2);
+                MoveToEx(hdc, cx + 3, cy - 1, NULL); LineTo(hdc, cx, cy + 2);
+                MoveToEx(hdc, cx - 6, cy + 2, NULL); LineTo(hdc, cx - 6, cy + 5);
+                LineTo(hdc, cx + 6, cy + 5); LineTo(hdc, cx + 6, cy + 2);
+                SelectObject(hdc, pn);
+                DeleteObject(p2);
+                break;
+            }
+            case IDC_PAD_SRCH_BTN: {
+                /* Magnifying glass icon */
+                HPEN p2 = CreatePen(PS_SOLID, 2, fg);
+                SelectObject(hdc, p2);
+                SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                Ellipse(hdc, cx - 5, cy - 5, cx + 3, cy + 3);
+                MoveToEx(hdc, cx + 2, cy + 2, NULL);
+                LineTo(hdc, cx + 6, cy + 6);
+                SelectObject(hdc, pn);
+                SelectObject(hdc, ib);
+                DeleteObject(p2);
+                break;
+            }
+            case IDC_PAD_SORT: {
+                /* Up/Down sort arrows */
+                MoveToEx(hdc, cx - 3, cy + 4, NULL); LineTo(hdc, cx - 3, cy - 5);
+                MoveToEx(hdc, cx - 6, cy - 2, NULL); LineTo(hdc, cx - 3, cy - 5);
+                MoveToEx(hdc, cx,     cy - 2, NULL); LineTo(hdc, cx - 3, cy - 5);
+                MoveToEx(hdc, cx + 3, cy - 4, NULL); LineTo(hdc, cx + 3, cy + 5);
+                MoveToEx(hdc, cx,     cy + 2, NULL); LineTo(hdc, cx + 3, cy + 5);
+                MoveToEx(hdc, cx + 6, cy + 2, NULL); LineTo(hdc, cx + 3, cy + 5);
+                break;
+            }
+            case IDC_PAD_COL: {
+                HBRUSH bc = CreateSolidBrush(pal->accent);
+                SelectObject(hdc, bc);
+                Ellipse(hdc, cx - 5, cy - 5, cx + 6, cy + 6);
+                SelectObject(hdc, ib);
+                DeleteObject(bc);
+                break;
+            }
+            case IDC_PAD_ALP: {
+                /* Half-filled opacity circle */
+                SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                Ellipse(hdc, cx - 5, cy - 5, cx + 6, cy + 6);
+                SelectObject(hdc, ib);
+                Chord(hdc, cx - 5, cy - 5, cx + 6, cy + 6, cx, cy - 5, cx, cy + 6);
+                break;
+            }
+            case IDC_PAD_MODE: {
+                HPEN p2 = CreatePen(PS_SOLID, 2, fg);
+                SelectObject(hdc, p2);
+                if (g_app.pad_edit_mode) {
+                    /* Checkmark icon: save & return to rendered view */
+                    MoveToEx(hdc, cx - 5, cy, NULL);
+                    LineTo(hdc, cx - 1, cy + 4);
+                    LineTo(hdc, cx + 6, cy - 4);
+                } else {
+                    /* Pencil icon: enter edit mode */
+                    MoveToEx(hdc, cx - 4, cy + 4, NULL);
+                    LineTo(hdc, cx + 4, cy - 4);
+                    MoveToEx(hdc, cx - 5, cy + 5, NULL);
+                    LineTo(hdc, cx - 2, cy + 5);
+                }
+                SelectObject(hdc, pn);
+                DeleteObject(p2);
+                break;
+            }
+            case IDC_PAD_SRCH_CLR:
+            case IDC_PAD_CLS: {
+                HPEN p2 = CreatePen(PS_SOLID, 2, fg);
+                SelectObject(hdc, p2);
+                MoveToEx(hdc, cx - 4, cy - 4, NULL); LineTo(hdc, cx + 5, cy + 5);
+                MoveToEx(hdc, cx + 4, cy - 4, NULL); LineTo(hdc, cx - 5, cy + 5);
+                SelectObject(hdc, pn);
+                DeleteObject(p2);
+                break;
+            }
+            case IDC_PAD_SRCH_HIST: {
+                POINT tri[3] = { { cx - 4, cy - 2 }, { cx + 4, cy - 2 }, { cx, cy + 3 } };
+                Polygon(hdc, tri, 3);
+                break;
+            }
+            }
+
+            SelectObject(hdc, op);
+            SelectObject(hdc, ob);
+            DeleteObject(pn);
+            DeleteObject(ib);
+            return TRUE;
+        }
+        break;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc, r_acc, r_hdr, r_body;
+        const PadPalette *pal = pad_cur_palette();
+        HBRUSH br;
+        HPEN pen, old_p;
+        int cw, ch;
+        int hdr_h = g_app.pad_minimal ? 26 : 42;
+
+        GetClientRect(hwnd, &rc);
+        cw = rc.right - rc.left;
+        ch = rc.bottom - rc.top;
+
+        /* Top accent tape strip (3px) */
+        SetRect(&r_acc, 0, 0, cw, 3);
+        br = CreateSolidBrush(pal->accent);
+        FillRect(hdc, &r_acc, br);
+        DeleteObject(br);
+
+        /* Header bar */
+        SetRect(&r_hdr, 0, 3, cw, hdr_h);
+        br = CreateSolidBrush(pal->header);
+        FillRect(hdc, &r_hdr, br);
+        DeleteObject(br);
+
+        /* Main paper body */
+        SetRect(&r_body, 0, hdr_h, cw, ch - 8);
+        br = CreateSolidBrush(pal->body);
+        FillRect(hdc, &r_body, br);
+        DeleteObject(br);
+
+        /* Render note body with main HopNote rendering engine when in view mode */
+        if (!g_app.pad_edit_mode) {
+            const wchar_t *body = L"";
+            CsRenderCtx pad_rc = g_app.rctx;
+            int srch_h = (!g_app.pad_minimal && g_app.pad_srch_open) ? 26 : 0;
+            RECT r_txt = { 6, hdr_h + srch_h + 2, cw - 4, ch - 10 };
+            int view_h = r_txt.bottom - r_txt.top;
+            int saved;
+
+            if (!g_app.pad_is_new && g_app.pad_order &&
+                g_app.pad_pos >= 0 && g_app.pad_pos < g_app.pad_order_cnt) {
+                int pidx = g_app.pad_order[g_app.pad_pos];
+                if (pidx >= 0 && pidx < g_app.store.count && g_app.store.pages[pidx].body)
+                    body = g_app.store.pages[pidx].body;
+            }
+
+            pad_rc.th.is_dark     = (g_app.pad_color == 4) ? 1 : 0;
+            pad_rc.dark_mode      = pad_rc.th.is_dark;
+            pad_rc.th.bg          = pal->body;
+            pad_rc.th.card_bg     = pal->body;
+            pad_rc.th.panel_bg    = pal->header;
+            pad_rc.th.text        = pal->text;
+            pad_rc.th.text_dim    = pad_rc.th.is_dark ? RGB(156, 166, 184) : RGB(112, 104, 86);
+            pad_rc.th.link        = pad_rc.th.is_dark ? RGB(118, 185, 255) : RGB(24, 98, 198);
+            pad_rc.th.card_border = pal->border;
+            pad_rc.th.border      = pal->border;
+            pad_rc.th.code_bg     = pal->header;
+            pad_rc.th.code_text   = pal->text;
+            pad_rc.th.quote_bar   = pal->accent;
+            pad_rc.th.grid_line   = 0;
+            pad_rc.th.grid_step   = 0;
+            /* Scale down heading/title fonts to fit compact sticky note width */
+            pad_rc.f_title        = g_app.rctx.f_h2 ? g_app.rctx.f_h2 : g_app.rctx.f_bold;
+            pad_rc.f_h1           = g_app.rctx.f_h2 ? g_app.rctx.f_h2 : g_app.rctx.f_bold;
+            pad_rc.f_h2           = g_app.rctx.f_bold ? g_app.rctx.f_bold : g_app.rctx.f_body;
+
+            cs_hit_clear(&g_app.pad_hits);
+            saved = SaveDC(hdc);
+            IntersectClipRect(hdc, r_txt.left, r_txt.top, r_txt.right, r_txt.bottom);
+            g_app.pad_content_h = cs_render_preview(hdc, &pad_rc, &g_app.store,
+                                                    body, &r_txt, g_app.pad_scroll, &g_app.pad_hits);
+            RestoreDC(hdc, saved);
+
+            /* Hit rect matching the scrollbar drawn by cs_render_preview (wider 16px grab zone) */
+            SetRectEmpty(&g_app.pad_sb_rc);
+            SetRectEmpty(&g_app.pad_sb_thumb_rc);
+            if (view_h > 24 && g_app.pad_content_h > view_h) {
+                int max_s = g_app.pad_content_h - view_h;
+                int track_h = view_h - 8;
+                int thumb_h = (int)((int64_t)track_h * view_h / g_app.pad_content_h);
+                int thumb_y;
+                if (thumb_h < 28) thumb_h = 28;
+                if (thumb_h > track_h) thumb_h = track_h;
+                if (g_app.pad_scroll > max_s) g_app.pad_scroll = max_s;
+                thumb_y = r_txt.top + 4 + (max_s > 0 ? (int)((int64_t)g_app.pad_scroll * (track_h - thumb_h) / max_s) : 0);
+                SetRect(&g_app.pad_sb_rc, r_txt.right - 16, r_txt.top + 4, r_txt.right, r_txt.bottom - 4);
+                SetRect(&g_app.pad_sb_thumb_rc, r_txt.right - 16, thumb_y, r_txt.right, thumb_y + thumb_h);
+            }
+        }
+
+        /* Bottom "paper stack" multi-layer edge */
+        {
+            RECT r1 = { 0, ch - 8, cw, ch - 4 };
+            RECT r2 = { 0, ch - 4, cw, ch };
+            HBRUSH b1 = CreateSolidBrush(pal->stack1);
+            HBRUSH b2 = CreateSolidBrush(pal->stack2);
+            FillRect(hdc, &r1, b1);
+            FillRect(hdc, &r2, b2);
+            DeleteObject(b1);
+            DeleteObject(b2);
+        }
+
+        /* Header divider & outer subtle frame */
+        pen = CreatePen(PS_SOLID, 1, pal->border);
+        old_p = SelectObject(hdc, pen);
+        if (!g_app.pad_minimal) {
+            MoveToEx(hdc, 0, hdr_h, NULL); LineTo(hdc, cw, hdr_h);
+        }
+        MoveToEx(hdc, 0, ch - 8, NULL); LineTo(hdc, cw, ch - 8);
+        MoveToEx(hdc, 0, ch - 4, NULL); LineTo(hdc, cw, ch - 4);
+        {
+            HGDIOBJ old_b = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, 0, 0, cw, ch);
+            SelectObject(hdc, old_b);
+        }
+        /* Dog-ear folded corner + resize grip at bottom-right */
+        {
+            POINT tri[3] = { { cw - 15, ch - 8 }, { cw - 1, ch - 8 }, { cw - 1, ch - 22 } };
+            HBRUSH bfold = CreateSolidBrush(pal->fold);
+            HGDIOBJ old_b = SelectObject(hdc, bfold);
+            Polygon(hdc, tri, 3);
+            SelectObject(hdc, old_b);
+            DeleteObject(bfold);
+        }
+        SelectObject(hdc, old_p);
+        DeleteObject(pen);
+
+        /* Desktop pushpin at top-center */
+        pad_draw_pushpin(hdc, cw / 2, 10, g_app.pad_topmost);
+
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
     case WM_CTLCOLOREDIT:
         if ((HWND)lParam == g_app.h_pad_edit) {
             HDC hdc = (HDC)wParam;
-            SetTextColor(hdc, g_app.rctx.th.pad_text);
-            SetBkColor(hdc, g_app.rctx.th.pad_bg);
-            return (LRESULT)g_app.hbr_pad_bg;
+            const PadPalette *pal = pad_cur_palette();
+            SetTextColor(hdc, pal->text);
+            SetBkColor(hdc, pal->body);
+            return (LRESULT)(g_app.hbr_pad_body ? g_app.hbr_pad_body : g_app.hbr_pad_bg);
+        }
+        break;
+    case WM_CTLCOLORSTATIC:
+        if ((HWND)lParam == g_app.h_pad_stat) {
+            HDC hdc = (HDC)wParam;
+            const PadPalette *pal = pad_cur_palette();
+            SetTextColor(hdc, pal->text);
+            SetBkColor(hdc, pal->header);
+            return (LRESULT)(g_app.hbr_pad_hdr ? g_app.hbr_pad_hdr : g_app.hbr_bar_bg);
         }
         break;
     case WM_COMMAND:
@@ -3945,12 +4754,175 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             pad_save_and_drop(1);
             SetFocus(g_app.h_pad_edit);
             return 0;
+        case IDC_PAD_COL:
+            g_app.pad_color = (g_app.pad_color + 1) % 6;
+            pad_apply_style(hwnd);
+            save_ini();
+            return 0;
+        case IDC_PAD_ALP:
+            g_app.pad_alpha = (g_app.pad_alpha + 1) % 3;
+            pad_apply_style(hwnd);
+            save_ini();
+            return 0;
+        case IDC_PAD_STAT:
+            if (HIWORD(wParam) == STN_CLICKED && g_app.proj_cnt > 0) {
+                HMENU hm = CreatePopupMenu();
+                RECT br;
+                int cmd, pi;
+                for (pi = 0; pi < g_app.proj_cnt && pi < 64; pi++) {
+                    AppendMenuW(hm, MF_STRING | (g_app.cur_proj == pi ? MF_CHECKED : 0),
+                                (UINT_PTR)(400 + pi), g_app.projects[pi].name);
+                }
+                GetWindowRect(g_app.h_pad_stat, &br);
+                cmd = (int)TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, br.left, br.bottom, 0, hwnd, NULL);
+                DestroyMenu(hm);
+                if (cmd >= 400 && cmd < 400 + g_app.proj_cnt) {
+                    switch_project(g_app.projects[cmd - 400].dir);
+                    g_app.pad_is_new = 0;
+                    g_app.pad_pos = 0;
+                    pad_refresh_order();
+                    if (g_app.pad_order_cnt > 0) pad_load_current();
+                    else { g_app.pad_is_new = 1; pad_load_current(); }
+                }
+            }
+            return 0;
+        case IDC_PAD_SRCH_EDIT:
+            if (HIWORD(wParam) == EN_CHANGE && g_app.h_pad_srch_edit) {
+                GetWindowTextW(g_app.h_pad_srch_edit, g_app.pad_query, 255);
+                g_app.pad_query[255] = L'\0';
+                g_app.pad_is_new = 0;
+                g_app.pad_pos = 0;
+                pad_refresh_order();
+                if (g_app.pad_order_cnt > 0) {
+                    pad_load_current();
+                } else {
+                    g_app.pad_edit_mode = 0;
+                    pad_update_stat();
+                    pad_layout(hwnd);
+                    InvalidateRect(hwnd, NULL, TRUE);
+                }
+            }
+            return 0;
+        case IDC_PAD_SRCH_CLR:
+            if (g_app.pad_query[0]) {
+                g_app.pad_query[0] = L'\0';
+                if (g_app.h_pad_srch_edit) SetWindowTextW(g_app.h_pad_srch_edit, L"");
+                g_app.pad_pos = 0;
+                pad_refresh_order();
+                if (g_app.pad_order_cnt > 0) pad_load_current();
+                if (g_app.h_pad_srch_edit) SetFocus(g_app.h_pad_srch_edit);
+            } else {
+                g_app.pad_srch_open = 0;
+                pad_layout(hwnd);
+                InvalidateRect(hwnd, NULL, TRUE);
+            }
+            return 0;
+        case IDC_PAD_SRCH_HIST: {
+            HMENU hm = CreatePopupMenu();
+            RECT br;
+            int cmd, hi_i;
+            if (g_app.pad_query[0])
+                filter_hist_add(g_app.pad_query);
+            if (g_app.filter_hist_cnt <= 0) {
+                AppendMenuW(hm, MF_STRING | MF_GRAYED, 0,
+                            TR(L"(\u691C\u7D22\u5C65\u6B74\u306F\u3042\u308A\u307E\u305B\u3093)", L"(No search history)"));
+            } else {
+                for (hi_i = 0; hi_i < g_app.filter_hist_cnt; hi_i++)
+                    AppendMenuW(hm, MF_STRING, (UINT_PTR)(300 + hi_i), g_app.filter_hist[hi_i]);
+                AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+                AppendMenuW(hm, MF_STRING, 399, TR(L"\u5C65\u6B74\u3092\u3059\u3079\u3066\u524A\u9664", L"Clear History"));
+            }
+            GetWindowRect(g_app.h_pad_srch_hist, &br);
+            cmd = (int)TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, br.left, br.bottom, 0, hwnd, NULL);
+            DestroyMenu(hm);
+            if (cmd >= 300 && cmd < 300 + g_app.filter_hist_cnt) {
+                wcsncpy(g_app.pad_query, g_app.filter_hist[cmd - 300], 255);
+                g_app.pad_query[255] = L'\0';
+                if (g_app.h_pad_srch_edit) SetWindowTextW(g_app.h_pad_srch_edit, g_app.pad_query);
+                g_app.pad_is_new = 0;
+                g_app.pad_pos = 0;
+                pad_refresh_order();
+                if (g_app.pad_order_cnt > 0) pad_load_current();
+            } else if (cmd == 399) {
+                g_app.filter_hist_cnt = 0;
+                save_ini();
+            }
+            return 0;
+        }
+        case IDC_PAD_SRCH_BTN:
+            g_app.pad_srch_open = !g_app.pad_srch_open;
+            if (!g_app.pad_srch_open && g_app.pad_query[0]) {
+                g_app.pad_query[0] = L'\0';
+                if (g_app.h_pad_srch_edit) SetWindowTextW(g_app.h_pad_srch_edit, L"");
+                g_app.pad_pos = 0;
+                pad_refresh_order();
+                if (g_app.pad_order_cnt > 0) pad_load_current();
+            }
+            pad_layout(hwnd);
+            InvalidateRect(hwnd, NULL, TRUE);
+            if (g_app.pad_srch_open && g_app.h_pad_srch_edit)
+                SetFocus(g_app.h_pad_srch_edit);
+            return 0;
+        case IDC_PAD_SORT: {
+            HMENU hm = CreatePopupMenu();
+            RECT br;
+            int cmd;
+            const wchar_t *snames[5] = {
+                TR(L"\u66F4\u65B0\u65E5\u9806 (\u76F4\u8FD1\u7DE8\u96C6)", L"Updated (Most Recent)"),
+                TR(L"\u4F5C\u6210\u65E5\u9806", L"Created"),
+                TR(L"\u30BF\u30A4\u30C8\u30EB\u9806", L"Title"),
+                TR(L"\u30EA\u30F3\u30AF\u6570\u9806", L"Links"),
+                TR(L"\u6700\u8FD1\u898B\u305F\u9806", L"Recently Viewed")
+            };
+            int si;
+            for (si = 0; si < 5; si++) {
+                AppendMenuW(hm, MF_STRING | (g_app.pad_sort == si ? MF_CHECKED : 0),
+                            (UINT_PTR)(100 + si), snames[si]);
+            }
+            GetWindowRect(g_app.h_pad_sort, &br);
+            cmd = (int)TrackPopupMenu(hm, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, br.left, br.bottom, 0, hwnd, NULL);
+            DestroyMenu(hm);
+            if (cmd >= 100 && cmd < 105) {
+                g_app.pad_sort = cmd - 100;
+                g_app.pad_is_new = 0;
+                g_app.pad_pos = 0;
+                save_ini();
+                pad_refresh_order();
+                if (g_app.pad_order_cnt > 0) pad_load_current();
+            }
+            return 0;
+        }
+        case IDC_PAD_MODE:
+            if (g_app.pad_edit_mode) {
+                if (g_app.pad_is_new) {
+                    if (GetWindowTextLengthW(g_app.h_pad_edit) > 0)
+                        pad_save_and_drop(0);
+                    else
+                        return 0;
+                } else {
+                    pad_save_and_drop(0);
+                }
+                g_app.pad_edit_mode = 0;
+                pad_layout(hwnd);
+                InvalidateRect(hwnd, NULL, TRUE);
+                SetFocus(hwnd);
+            } else {
+                g_app.pad_edit_mode = 1;
+                pad_layout(hwnd);
+                InvalidateRect(hwnd, NULL, TRUE);
+                SetFocus(g_app.h_pad_edit);
+            }
+            if (g_app.h_pad_top) InvalidateRect(g_app.h_pad_top, NULL, FALSE);
+            return 0;
         case IDC_PAD_TOP:
             g_app.pad_topmost = !g_app.pad_topmost;
             SetWindowPos(hwnd, g_app.pad_topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
                          0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-            SetWindowTextW(g_app.h_pad_top, g_app.pad_topmost ? L"\u2605" : L"\u2606");
+            InvalidateRect(hwnd, NULL, FALSE);
             save_ini();
+            return 0;
+        case IDC_PAD_CLS:
+            ShowWindow(hwnd, SW_HIDE);
             return 0;
         }
         break;
@@ -3960,6 +4932,9 @@ static LRESULT CALLBACK pad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
+
+static void add_toolbar_tooltip(HWND hTT, HWND hOwner, HWND hCtrl, const wchar_t *text);
+static void filter_hist_add(const wchar_t *raw_q);
 
 static void show_pad_window(void)
 {
@@ -3973,33 +4948,45 @@ static void show_pad_window(void)
         WNDCLASSEXW wc;
         memset(&wc, 0, sizeof(wc));
         wc.cbSize = sizeof(wc);
+        wc.style = CS_DROPSHADOW | CS_DBLCLKS;
         wc.lpfnWndProc = pad_wnd_proc;
         wc.hInstance = hi;
         wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.hbrBackground = NULL;
         wc.lpszClassName = L"HopNotePadClass";
         RegisterClassExW(&wc);
         cls_reg = 1;
     }
 
     if (!g_app.h_pad_wnd || !IsWindow(g_app.h_pad_wnd)) {
-        int wx = GetSystemMetrics(SM_CXSCREEN) - 390;
-        int wy = 90;
-        if (wx < 40) wx = 40;
+        int wx = (g_app.pad_x > -90000) ? g_app.pad_x : (GetSystemMetrics(SM_CXSCREEN) - 380);
+        int wy = (g_app.pad_y > -90000) ? g_app.pad_y : 80;
+        int ww = g_app.pad_w >= 220 ? g_app.pad_w : 340;
+        int wh = g_app.pad_h >= 180 ? g_app.pad_h : 380;
+        if (wx < 0) wx = 40;
+        if (wy < 0) wy = 40;
         g_app.h_pad_wnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | (g_app.pad_topmost ? WS_EX_TOPMOST : 0),
+            WS_EX_TOOLWINDOW | WS_EX_LAYERED | (g_app.pad_topmost ? WS_EX_TOPMOST : 0),
             L"HopNotePadClass",
             L"HopNote \u7D19\u675F\u4ED8\u7B8B",
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            wx, wy, 350, 380, NULL, NULL, hi, NULL);
+            WS_POPUP | WS_CLIPCHILDREN,
+            wx, wy, ww, wh, NULL, NULL, hi, NULL);
         if (!g_app.h_pad_wnd) return;
 
-        g_app.h_pad_prev = CreateWindowW(L"BUTTON", L"\u25C0", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_PREV, hi, NULL);
-        g_app.h_pad_next = CreateWindowW(L"BUTTON", L"\u25B6", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_NEXT, hi, NULL);
-        g_app.h_pad_new  = CreateWindowW(L"BUTTON", L"+", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_NEW, hi, NULL);
-        g_app.h_pad_drop = CreateWindowW(L"BUTTON", L"\u653E\u308A\u8FBC\u3080", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_DROP, hi, NULL);
-        g_app.h_pad_top  = CreateWindowW(L"BUTTON", g_app.pad_topmost ? L"\u2605" : L"\u2606", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_TOP, hi, NULL);
-        g_app.h_pad_stat = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_CENTER, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_STAT, hi, NULL);
+        g_app.h_pad_prev = CreateWindowW(L"BUTTON", L"\u25C0", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_PREV, hi, NULL);
+        g_app.h_pad_next = CreateWindowW(L"BUTTON", L"\u25B6", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_NEXT, hi, NULL);
+        g_app.h_pad_new  = CreateWindowW(L"BUTTON", L"+",      WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_NEW, hi, NULL);
+        g_app.h_pad_drop = CreateWindowW(L"BUTTON", L"\u653E\u308A\u8FBC\u3080", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_DROP, hi, NULL);
+        g_app.h_pad_srch_btn = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_SRCH_BTN, hi, NULL);
+        g_app.h_pad_sort     = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_SORT, hi, NULL);
+        g_app.h_pad_srch_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_SRCH_EDIT, hi, NULL);
+        g_app.h_pad_srch_clr  = CreateWindowW(L"BUTTON", L"", WS_CHILD | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_SRCH_CLR, hi, NULL);
+        g_app.h_pad_srch_hist = CreateWindowW(L"BUTTON", L"", WS_CHILD | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_SRCH_HIST, hi, NULL);
+        g_app.h_pad_col  = CreateWindowW(L"BUTTON", L"\u25CF", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_COL, hi, NULL);
+        g_app.h_pad_alp  = CreateWindowW(L"BUTTON", L"\u25D0", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_ALP, hi, NULL);
+        g_app.h_pad_top  = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_MODE, hi, NULL);
+        g_app.h_pad_cls  = CreateWindowW(L"BUTTON", L"\u00D7", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_CLS, hi, NULL);
+        g_app.h_pad_stat = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_CENTER | SS_NOTIFY | SS_ENDELLIPSIS, 0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_STAT, hi, NULL);
         g_app.h_pad_edit = CreateWindowExW(0, L"EDIT", L"",
                                            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
                                            0, 0, 0, 0, g_app.h_pad_wnd, (HMENU)IDC_PAD_EDIT, hi, NULL);
@@ -4007,13 +4994,63 @@ static void show_pad_window(void)
         SendMessageW(g_app.h_pad_next, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_pad_new,  WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_pad_drop, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_pad_srch_btn, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_pad_sort, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_pad_srch_edit, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_pad_srch_clr,  WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_pad_srch_hist, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_pad_col,  WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_pad_alp,  WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_pad_top,  WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        SendMessageW(g_app.h_pad_cls,  WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_pad_stat, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         SendMessageW(g_app.h_pad_edit, WM_SETFONT, (WPARAM)g_app.hfont_edit, TRUE);
         SendMessageW(g_app.h_pad_edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(8, 8));
         g_app.orig_pad_edit_proc = (WNDPROC)SetWindowLongPtrW(
             g_app.h_pad_edit, GWLP_WNDPROC, (LONG_PTR)pad_edit_sub_proc);
-        g_app.pad_is_new = 1;
+
+        /* Tooltips for Sticky Pad icon buttons */
+        g_app.h_pad_tt = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
+                                         WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                                         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                                         g_app.h_pad_wnd, NULL, hi, NULL);
+        if (g_app.h_pad_tt) {
+            SendMessageW(g_app.h_pad_tt, TTM_ACTIVATE, TRUE, 0);
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_prev,
+                                TR(L"\u524D\u306E\u30E1\u30E2\u3078\u3081\u304F\u308B [\u2190]", L"Previous Note [\u2190]"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_next,
+                                TR(L"\u6B21\u306E\u30E1\u30E2\u3078\u3081\u304F\u308B [\u2192]", L"Next Note [\u2192]"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_new,
+                                TR(L"\u65B0\u3057\u3044\u767D\u7D19\u306E\u4ED8\u7B8B\u3092\u958B\u304F", L"New Blank Sticky Note"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_drop,
+                                TR(L"\u4FDD\u5B58\u3057\u3066\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3078\u653E\u308A\u8FBC\u307F\u3001\u65B0\u3057\u3044\u4ED8\u7B8B\u3092\u958B\u304F [Ctrl+Enter]",
+                                   L"Save Note to Project & Start New [Ctrl+Enter]"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_srch_btn,
+                                TR(L"\u30E1\u30E2\u3092\u691C\u7D22\u30FB\u7D5E\u308A\u8FBC\u307F [Ctrl+F]", L"Search / Filter Notes [Ctrl+F]"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_srch_clr,
+                                TR(L"\u691C\u7D22\u3092\u30AF\u30EA\u30A2 (\u7A7A\u306E\u3068\u304D\u306F\u691C\u7D22\u6B04\u3092\u9589\u3058\u308B)", L"Clear Search (or close bar when empty)"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_srch_hist,
+                                TR(L"\u691C\u7D22\u5C65\u6B74\u304B\u3089\u9078\u629E", L"Search History"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_sort,
+                                TR(L"\u7D19\u675F\u306E\u4E26\u3073\u9806\u3092\u5207\u66FF (\u66F4\u65B0\u65E5 / \u4F5C\u6210\u65E5 / \u30BF\u30A4\u30C8\u30EB / \u30EA\u30F3\u30AF\u6570 / \u6700\u8FD1\u898B\u305F\u9806)",
+                                   L"Change Sort Order (Updated / Created / Title / Links / Recent)"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_col,
+                                TR(L"\u4ED8\u7B8B\u306E\u8272\u3092\u5207\u66FF (6\u8272)", L"Cycle Sticky Color (6 colors)"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_alp,
+                                TR(L"\u900F\u904E\u5EA6\u3092\u5207\u66FF (3\u6BB5\u968E)", L"Cycle Opacity (3 levels)"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_top,
+                                TR(L"\u7DE8\u96C6 \u21D4 \u30EC\u30F3\u30C0\u30EA\u30F3\u30B0\u8868\u793A \u3092\u5207\u66FF (\u7DE8\u96C6\u4E2D\u306F\u4FDD\u5B58\u3057\u3066\u8868\u793A\u3078\u623B\u308B) [\u30C0\u30D6\u30EB\u30AF\u30EA\u30C3\u30AF / Esc]",
+                                   L"Toggle Edit / Rendered View (saves when returning to view) [Double-click / Esc]"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_cls,
+                                TR(L"\u7D19\u675F\u4ED8\u7B8B\u3092\u9589\u3058\u308B (\u30D8\u30C3\u30C0\u30FC\u3092\u30C0\u30D6\u30EB\u30AF\u30EA\u30C3\u30AF\u3067\u30DC\u30BF\u30F3\u975E\u8868\u793A)",
+                                   L"Hide Sticky Pad (Double-click header for minimal view)"));
+            add_toolbar_tooltip(g_app.h_pad_tt, g_app.h_pad_wnd, g_app.h_pad_stat,
+                                TR(L"\u30AF\u30EA\u30C3\u30AF\u3067\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u5207\u66FF", L"Click to Switch Project"));
+        }
+
+        g_app.pad_is_new = (g_app.pad_order_cnt > 0) ? 0 : 1;
+        g_app.pad_pos = 0;
+        pad_apply_style(g_app.h_pad_wnd);
         pad_layout(g_app.h_pad_wnd);
     }
 
@@ -4027,7 +5064,9 @@ static void update_theme_brushes(void)
 {
     if (g_app.hbr_edit_bg) DeleteObject(g_app.hbr_edit_bg);
     if (g_app.hbr_bar_bg)  DeleteObject(g_app.hbr_bar_bg);
-    if (g_app.hbr_pad_bg)  DeleteObject(g_app.hbr_pad_bg);
+    if (g_app.hbr_pad_bg)   DeleteObject(g_app.hbr_pad_bg);
+    if (g_app.hbr_pad_hdr)  DeleteObject(g_app.hbr_pad_hdr);
+    if (g_app.hbr_pad_body) DeleteObject(g_app.hbr_pad_body);
     g_app.hbr_edit_bg = CreateSolidBrush(g_app.rctx.th.card_bg);
     g_app.hbr_bar_bg  = CreateSolidBrush(g_app.rctx.th.panel_bg);
     g_app.hbr_pad_bg  = CreateSolidBrush(g_app.rctx.th.pad_bg);
@@ -4112,6 +5151,7 @@ static void update_menu_checks(void)
     CheckMenuItem(g_app.h_menubar, IDM_VIEW_BEVEL, MF_BYCOMMAND | (g_app.bevel_style ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_CLIP_WATCH, MF_BYCOMMAND | (g_app.clip_watch ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_TRAY_MIN,   MF_BYCOMMAND | (g_app.tray_minimize ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_app.h_menubar, IDM_SEARCH_CREATE, MF_BYCOMMAND | (g_app.search_enter_create ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_EXT_MD,     MF_BYCOMMAND | (g_app.store.default_ext == CS_EXT_MD  ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_EXT_SB,     MF_BYCOMMAND | (g_app.store.default_ext == CS_EXT_SB  ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_app.h_menubar, IDM_EXT_TXT,    MF_BYCOMMAND | (g_app.store.default_ext == CS_EXT_TXT ? MF_CHECKED : MF_UNCHECKED));
@@ -4175,6 +5215,9 @@ static void update_toolbar_labels(void)
     if (g_app.h_howm)  InvalidateRect(g_app.h_howm,  NULL, FALSE);
     if (g_app.h_clip_btn) InvalidateRect(g_app.h_clip_btn, NULL, FALSE);
     if (g_app.h_pad_btn)  InvalidateRect(g_app.h_pad_btn,  NULL, FALSE);
+    if (g_app.h_tools_btn) InvalidateRect(g_app.h_tools_btn, NULL, FALSE);
+    if (g_app.h_set_btn)   InvalidateRect(g_app.h_set_btn,   NULL, FALSE);
+    if (g_app.h_fmt_more)  InvalidateRect(g_app.h_fmt_more,  NULL, FALSE);
     update_menu_checks();
     update_status_bar();
 }
@@ -4928,7 +5971,8 @@ static void draw_toolbar_icon_button(const DRAWITEMSTRUCT *dis)
 
     /* Modern flat theme-aware buttons for WYSIWYG formatting toolbar & Read-only action bar */
     if ((id >= IDC_FMT_MODE && id < IDC_FMT_MODE + FMT_BTN_COUNT) ||
-        (id >= IDC_READ_EXTED && id < IDC_READ_EXTED + READ_BTN_COUNT)) {
+        (id >= IDC_READ_EXTED && id < IDC_READ_EXTED + READ_BTN_COUNT) ||
+        id == IDC_BTN_TOOLS || id == IDC_BTN_SETTINGS || id == IDC_FMT_MORE) {
         wchar_t lbl[64];
         COLORREF fbg = pressed ? g_app.rctx.th.link : g_app.rctx.th.card_bg;
         COLORREF ffg = pressed ? RGB(255, 255, 255) : g_app.rctx.th.text;
@@ -5384,6 +6428,32 @@ static void show_home(void)
     update_menu_checks();
     update_window_title();
     InvalidateRect(g_app.hwnd, NULL, FALSE);
+}
+
+static void open_page_by_index(int idx, int push_hist);
+
+static void navigate_adjacent_page(int delta)
+{
+    int i, pos = -1, next_pos;
+    if (g_app.query_cnt <= 0) return;
+    if (g_app.on_home) {
+        next_pos = (delta > 0) ? 0 : (g_app.query_cnt - 1);
+        open_page_by_index(g_app.query_idx[next_pos], 1);
+        return;
+    }
+    for (i = 0; i < g_app.query_cnt; i++) {
+        if (g_app.query_idx[i] == g_app.cur_page) {
+            pos = i;
+            break;
+        }
+    }
+    if (pos < 0) {
+        next_pos = (delta > 0) ? 0 : (g_app.query_cnt - 1);
+    } else {
+        next_pos = pos + delta;
+        if (next_pos < 0 || next_pos >= g_app.query_cnt) return;
+    }
+    open_page_by_index(g_app.query_idx[next_pos], 1);
 }
 
 static void open_page_by_index(int idx, int push_hist)
@@ -6923,7 +7993,11 @@ static LRESULT CALLBACK srch_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 int exact = cs_store_find(&g_app.store, q);
                 if (exact >= 0) open_page_by_index(exact, 1);
                 else if (g_app.on_home && g_app.query_cnt == 1) open_page_by_index(g_app.query_idx[0], 1);
-                else open_page_by_title(q, 1);
+                else if (g_app.search_enter_create) open_page_by_title(q, 1);
+                else if (!g_app.on_home) show_home();
+                else if (g_app.query_cnt == 0 && g_app.h_status)
+                    SendMessageW(g_app.h_status, SB_SETTEXTW, 0,
+                                 (LPARAM)TR(L"\u8A72\u5F53\u3059\u308B\u30DA\u30FC\u30B8\u304C\u3042\u308A\u307E\u305B\u3093", L"No matching pages"));
             }
             return 0;
         }
@@ -6966,29 +8040,56 @@ static void layout_controls(void)
     MoveWindow(g_app.h_back,     x, y, 26, 22, TRUE);   x += 28;
     MoveWindow(g_app.h_fwd,      x, y, 26, 22, TRUE);   x += 30;
     MoveWindow(g_app.h_new,      x, y, 28, 22, TRUE);   x += 31;
-    MoveWindow(g_app.h_grep,     x, y, 28, 22, TRUE);   x += 31;
-    MoveWindow(g_app.h_filer,    x, y, 28, 22, TRUE);   x += 31;
-    MoveWindow(g_app.h_howm,     x, y, 28, 22, TRUE);   x += 31;
-    MoveWindow(g_app.h_clip_btn, x, y, 28, 22, TRUE);   x += 31;
-    MoveWindow(g_app.h_pad_btn,  x, y, 28, 22, TRUE);   x += 34;
+    MoveWindow(g_app.h_grep,     x, y, 28, 22, TRUE);   x += 34;
+
+    /* Secondary tools moved into the unified Tools dropdown button */
+    ShowWindow(g_app.h_filer,    SW_HIDE);
+    ShowWindow(g_app.h_howm,     SW_HIDE);
+    ShowWindow(g_app.h_clip_btn, SW_HIDE);
+    ShowWindow(g_app.h_theme,    SW_HIDE);
+    ShowWindow(g_app.h_help_btn, SW_HIDE);
 
     {
-        int right_w = 98 + 31 + 31 + 31 + 31 + 31 + 31 + 12;
+        int pad_w = 28;
+        int set_w = 46;
+        int tools_w = 56;
+        int right_w = (g_app.on_home ? (98 + 31 + 31) : (31 + 31)) + (pad_w + 3) + (set_w + 3) + tools_w + 12;
         int srch_btns_w = 20 + 2 + 20 + 2;
         int srch_w = cw - x - right_w - srch_btns_w;
         if (srch_w < 70) srch_w = 70;
         MoveWindow(g_app.h_srch,      x, y, srch_w, 22, TRUE); x += srch_w + 2;
         MoveWindow(g_app.h_srch_clr,  x, y, 20,     22, TRUE); x += 22;
         MoveWindow(g_app.h_srch_hist, x, y, 20,     22, TRUE); x += 26;
-    }
 
-    MoveWindow(g_app.h_sort,     x, y, 94, 140, TRUE); x += 98;
-    MoveWindow(g_app.h_list_btn, x, y, 28, 22, TRUE);  x += 31;
-    MoveWindow(g_app.h_cal_btn,  x, y, 28, 22, TRUE);  x += 31;
-    MoveWindow(g_app.h_view,     x, y, 28, 22, TRUE);  x += 31;
-    MoveWindow(g_app.h_pin,      x, y, 28, 22, TRUE);  x += 31;
-    MoveWindow(g_app.h_theme,    x, y, 28, 22, TRUE);  x += 31;
-    MoveWindow(g_app.h_help_btn, x, y, 28, 22, TRUE);
+        if (g_app.on_home) {
+            ShowWindow(g_app.h_sort,     SW_SHOW);
+            ShowWindow(g_app.h_list_btn, SW_SHOW);
+            ShowWindow(g_app.h_cal_btn,  SW_SHOW);
+            ShowWindow(g_app.h_view,     SW_HIDE);
+            ShowWindow(g_app.h_pin,      SW_HIDE);
+            MoveWindow(g_app.h_sort,     x, y, 94, 140, TRUE); x += 98;
+            MoveWindow(g_app.h_list_btn, x, y, 28, 22, TRUE);  x += 31;
+            MoveWindow(g_app.h_cal_btn,  x, y, 28, 22, TRUE);  x += 31;
+        } else {
+            ShowWindow(g_app.h_sort,     SW_HIDE);
+            ShowWindow(g_app.h_list_btn, SW_HIDE);
+            ShowWindow(g_app.h_cal_btn,  SW_HIDE);
+            ShowWindow(g_app.h_view,     SW_SHOW);
+            ShowWindow(g_app.h_pin,      SW_SHOW);
+            MoveWindow(g_app.h_view,     x, y, 28, 22, TRUE);  x += 31;
+            MoveWindow(g_app.h_pin,      x, y, 28, 22, TRUE);  x += 31;
+        }
+        ShowWindow(g_app.h_pad_btn, SW_SHOW);
+        MoveWindow(g_app.h_pad_btn, x, y, pad_w, 22, TRUE); x += pad_w + 3;
+        if (g_app.h_set_btn) {
+            ShowWindow(g_app.h_set_btn, SW_SHOW);
+            MoveWindow(g_app.h_set_btn, x, y, set_w, 22, TRUE); x += set_w + 3;
+        }
+        if (g_app.h_tools_btn) {
+            ShowWindow(g_app.h_tools_btn, SW_SHOW);
+            MoveWindow(g_app.h_tools_btn, x, y, tools_w, 22, TRUE);
+        }
+    }
 
     MoveWindow(g_app.h_status, 0, ch - STATUSBAR_H, cw, STATUSBAR_H, TRUE);
     ch -= STATUSBAR_H;
@@ -7011,6 +8112,8 @@ static void layout_controls(void)
         ShowWindow(g_app.h_editor, SW_HIDE);
         for (i = 0; i < FMT_BTN_COUNT; i++)
             ShowWindow(g_app.h_fmt[i], SW_HIDE);
+        if (g_app.h_fmt_more)
+            ShowWindow(g_app.h_fmt_more, SW_HIDE);
         for (i = 0; i < READ_BTN_COUNT; i++)
             ShowWindow(g_app.h_read_btn[i], SW_HIDE);
         SetRect(&g_app.rc_grid, left_x, TOOLBAR_H, cw, ch);
@@ -7045,18 +8148,31 @@ static void layout_controls(void)
         if (g_app.view_mode == VIEW_READ) {
             for (i = 0; i < FMT_BTN_COUNT; i++)
                 ShowWindow(g_app.h_fmt[i], SW_HIDE);
+            if (g_app.h_fmt_more)
+                ShowWindow(g_app.h_fmt_more, SW_HIDE);
             for (i = 0; i < READ_BTN_COUNT; i++) {
                 ShowWindow(g_app.h_read_btn[i], SW_SHOW);
                 MoveWindow(g_app.h_read_btn[i], fx, TOOLBAR_H + 5, rwidths[i], 23, TRUE);
                 fx += rwidths[i] + 5;
             }
         } else {
+            static const int fmt_visible_order[] = {
+                0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 15, 22, 19
+            };
+            int k, nvis = (int)(sizeof(fmt_visible_order) / sizeof(fmt_visible_order[0]));
             for (i = 0; i < READ_BTN_COUNT; i++)
                 ShowWindow(g_app.h_read_btn[i], SW_HIDE);
-            for (i = 0; i < FMT_BTN_COUNT; i++) {
-                ShowWindow(g_app.h_fmt[i], SW_SHOW);
-                MoveWindow(g_app.h_fmt[i], fx, TOOLBAR_H + 5, fwidths[i], 23, TRUE);
-                fx += fwidths[i] + 3;
+            for (i = 0; i < FMT_BTN_COUNT; i++)
+                ShowWindow(g_app.h_fmt[i], SW_HIDE);
+            for (k = 0; k < nvis; k++) {
+                int idx = fmt_visible_order[k];
+                ShowWindow(g_app.h_fmt[idx], SW_SHOW);
+                MoveWindow(g_app.h_fmt[idx], fx, TOOLBAR_H + 5, fwidths[idx], 23, TRUE);
+                fx += fwidths[idx] + 3;
+            }
+            if (g_app.h_fmt_more) {
+                ShowWindow(g_app.h_fmt_more, SW_SHOW);
+                MoveWindow(g_app.h_fmt_more, fx, TOOLBAR_H + 5, 58, 23, TRUE);
             }
         }
         if (body_h < 80) body_h = 80;
@@ -7228,6 +8344,30 @@ static void paint_main(HWND hwnd)
                     hMem, &g_app.rctx, &g_app.store,
                     &g_app.hops, &g_app.rc_hops, g_app.hops_scroll,
                     g_app.hops_hover_hit, &g_app.hops_hits);
+            }
+            /* Vertical scrollbar for 1-hop / 2-hop area when overflowing */
+            {
+                int vh = g_app.rc_hops.bottom - g_app.rc_hops.top;
+                if (vh > 24 && g_app.hops_content_h > vh) {
+                    int max_s = g_app.hops_content_h - vh;
+                    int track_h = vh - 8;
+                    int thumb_h = (int)((int64_t)track_h * vh / g_app.hops_content_h);
+                    int thumb_y;
+                    RECT r_tr, r_th;
+                    HBRUSH btr, bth;
+                    if (thumb_h < 28) thumb_h = 28;
+                    if (thumb_h > track_h) thumb_h = track_h;
+                    if (g_app.hops_scroll > max_s) g_app.hops_scroll = max_s;
+                    thumb_y = g_app.rc_hops.top + 4 + (max_s > 0 ? (int)((int64_t)g_app.hops_scroll * (track_h - thumb_h) / max_s) : 0);
+                    SetRect(&r_tr, g_app.rc_hops.right - 12, g_app.rc_hops.top + 4, g_app.rc_hops.right - 2, g_app.rc_hops.bottom - 4);
+                    SetRect(&r_th, g_app.rc_hops.right - 11, thumb_y, g_app.rc_hops.right - 3, thumb_y + thumb_h);
+                    btr = CreateSolidBrush(g_app.rctx.th.code_bg);
+                    FillRect(hMem, &r_tr, btr);
+                    DeleteObject(btr);
+                    bth = CreateSolidBrush(g_app.hops_sb_drag ? g_app.rctx.th.link : g_app.rctx.th.text_dim);
+                    FillRect(hMem, &r_th, bth);
+                    DeleteObject(bth);
+                }
             }
             RestoreDC(hMem, sav);
         }
@@ -7471,6 +8611,121 @@ static void do_import_csv(void)
     }
 }
 
+static void format_unix_time_w(int64_t ts, wchar_t *out, size_t cap)
+{
+    if (ts <= 0) {
+        wcsncpy(out, TR(L"\u4E0D\u660E", L"Unknown"), cap - 1);
+        out[cap - 1] = L'\0';
+        return;
+    }
+    {
+        time_t t = (time_t)ts;
+        struct tm *lt = localtime(&t);
+        if (lt) {
+            _snwprintf(out, cap - 1, L"%04d-%02d-%02d %02d:%02d:%02d",
+                       lt->tm_year + 1900, lt->tm_mon + 1, lt->tm_mday,
+                       lt->tm_hour, lt->tm_min, lt->tm_sec);
+            out[cap - 1] = L'\0';
+        } else {
+            wcsncpy(out, TR(L"\u4E0D\u660E", L"Unknown"), cap - 1);
+            out[cap - 1] = L'\0';
+        }
+    }
+}
+
+static CsImportConflictAction on_json_import_conflict(
+    const wchar_t *title,
+    int64_t existing_updated,
+    int64_t incoming_updated,
+    void *user_data)
+{
+    HWND hwnd = (HWND)user_data;
+    wchar_t t_pc[64], t_json[64];
+    const wchar_t *cmp_msg;
+    wchar_t msg[1024];
+    UINT flags = MB_YESNOCANCEL | MB_ICONQUESTION;
+    int res;
+
+    format_unix_time_w(existing_updated, t_pc, 64);
+    format_unix_time_w(incoming_updated, t_json, 64);
+
+    if (existing_updated > 0 && incoming_updated > 0) {
+        if (incoming_updated > existing_updated) {
+            cmp_msg = TR(L"\u2192 JSON \u5074\u304C\u65B0\u3057\u3044\u3067\u3059",
+                         L"-> JSON version is newer");
+        } else if (existing_updated > incoming_updated) {
+            cmp_msg = TR(L"\u2192 PC \u5074\u304C\u65B0\u3057\u3044\u3067\u3059\uFF08\u4E0A\u66F8\u304D\u3059\u308B\u3068\u53E4\u3044\u5185\u5BB9\u306B\u623B\u308A\u307E\u3059\uFF09",
+                         L"-> PC version is newer (overwriting will revert changes)");
+            flags |= MB_DEFBUTTON2;
+        } else {
+            cmp_msg = TR(L"\u2192 \u66F4\u65B0\u65E5\u6642\u306F\u540C\u3058\u3067\u3059",
+                         L"-> Both have the same timestamp");
+        }
+    } else {
+        cmp_msg = TR(L"\u2192 \u66F4\u65B0\u65E5\u6642\u3092\u6BD4\u8F03\u3067\u304D\u307E\u305B\u3093",
+                     L"-> Cannot compare timestamps");
+    }
+
+    _snwprintf(msg, 1023,
+        TR(L"\u540C\u3058\u30BF\u30A4\u30C8\u30EB\u306E\u30DA\u30FC\u30B8\u304C\u65E2\u306B\u5B58\u5728\u3057\u307E\u3059\u3002\u4E0A\u66F8\u304D\u3057\u307E\u3059\u304B\uFF1F\n\n"
+           L"\u30DA\u30FC\u30B8: %ls\n"
+           L"PC \u5074  : %ls\n"
+           L"JSON \u5074: %ls\n"
+           L"%ls\n\n"
+           L"\u30FB\u306F\u3044: JSON \u5074\u3067\u4E0A\u66F8\u304D\u3059\u308B\n"
+           L"\u30FB\u3044\u3044\u3048: \u30B9\u30AD\u30C3\u30D7\uFF08PC \u5074\u3092\u6B8B\u3059\uFF09\n"
+           L"\u30FB\u30AD\u30E3\u30F3\u30BB\u30EB: \u8AAD\u307F\u8FBC\u307F\u3092\u4E2D\u6B62\u3059\u308B",
+           L"A page with the same title already exists. Overwrite it?\n\n"
+           L"Page: %ls\n"
+           L"PC  : %ls\n"
+           L"JSON: %ls\n"
+           L"%ls\n\n"
+           L"- Yes: Overwrite with JSON version\n"
+           L"- No: Skip (keep PC version)\n"
+           L"- Cancel: Abort import"),
+        title ? title : L"", t_pc, t_json, cmp_msg);
+    msg[1023] = L'\0';
+
+    res = MessageBoxW(hwnd, msg, APP_TITLE, flags);
+    if (res == IDYES) return CS_IMPORT_OVERWRITE;
+    if (res == IDNO)  return CS_IMPORT_SKIP;
+    return CS_IMPORT_CANCEL;
+}
+
+static void do_import_json_path(const wchar_t *path)
+{
+    int cnt = 0, skipped = 0;
+    int conv_md = (MessageBoxW(g_app.hwnd,
+        L"Cosense \u8A18\u6CD5\u3092 Markdown \u8A18\u6CD5\u306B\u5909\u63DB\u3057\u3066\u53D6\u308A\u8FBC\u307F\u307E\u3059\u304B\uFF1F\n\u30FB\u306F\u3044: Markdown \u3078\u5909\u63DB\uFF08Obsidian \u7B49\u3068\u4E92\u63DB\uFF09\n\u30FB\u3044\u3044\u3048: Cosense \u8A18\u6CD5\u306E\u307E\u307E\u53D6\u308A\u8FBC\u3080",
+        APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES) ? 1 : 0;
+    flush_current_page();
+    if (cs_store_import_cosense_json_ex(&g_app.store, path, &cnt, &skipped, conv_md,
+                                        on_json_import_conflict, g_app.hwnd)) {
+        wchar_t msg[192];
+        db_cache_sync_store(&g_app.db, &g_app.store);
+        if (skipped > 0) {
+            _snwprintf(msg, 191,
+                TR(L"%d \u30DA\u30FC\u30B8\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\uFF08\u30B9\u30AD\u30C3\u30D7: %d \u30DA\u30FC\u30B8\uFF09\u3002",
+                   L"Imported %d page(s) (skipped: %d)."), cnt, skipped);
+        } else {
+            _snwprintf(msg, 191,
+                TR(L"%d \u30DA\u30FC\u30B8\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002",
+                   L"Imported %d page(s)."), cnt);
+        }
+        msg[191] = L'\0';
+        MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        if (cnt > 0 && MessageBoxW(g_app.hwnd,
+                L"\u672C\u6587\u306B\u3042\u308B\u65E5\u4ED8\u304B\u3089\u30E1\u30E2\u306E\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066\u3057\u76F4\u3057\u307E\u3059\u304B\uFF1F\n(\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A\u306B\u5143\u306E\u65E5\u4ED8\u304C\u53CD\u6620\u3055\u308C\u307E\u3059)",
+                APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            do_reassign_dates_from_body(0);
+        }
+        refresh_tree();
+        show_home();
+    } else {
+        MessageBoxW(g_app.hwnd, L"JSON \u306E\u8AAD\u307F\u8FBC\u307F\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONWARNING);
+    }
+}
+
 static void do_import_json(void)
 {
     OPENFILENAMEW ofn;
@@ -7483,26 +8738,7 @@ static void do_import_json(void)
     ofn.nMaxFile = MAX_PATH * 2;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (GetOpenFileNameW(&ofn)) {
-        int cnt = 0;
-        int conv_md = (MessageBoxW(g_app.hwnd,
-            L"Cosense \u8A18\u6CD5\u3092 Markdown \u8A18\u6CD5\u306B\u5909\u63DB\u3057\u3066\u53D6\u308A\u8FBC\u307F\u307E\u3059\u304B\uFF1F\n\u30FB\u306F\u3044: Markdown \u3078\u5909\u63DB\uFF08Obsidian \u7B49\u3068\u4E92\u63DB\uFF09\n\u30FB\u3044\u3044\u3048: Cosense \u8A18\u6CD5\u306E\u307E\u307E\u53D6\u308A\u8FBC\u3080",
-            APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES) ? 1 : 0;
-        flush_current_page();
-        if (cs_store_import_cosense_json(&g_app.store, path, &cnt, conv_md)) {
-            wchar_t msg[128];
-            db_cache_sync_store(&g_app.db, &g_app.store);
-            _snwprintf(msg, 127, L"%d \u30DA\u30FC\u30B8\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002", cnt);
-            msg[127] = L'\0';
-            MessageBoxW(g_app.hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
-            if (MessageBoxW(g_app.hwnd,
-                    L"\u672C\u6587\u306B\u3042\u308B\u65E5\u4ED8\u304B\u3089\u30E1\u30E2\u306E\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066\u3057\u76F4\u3057\u307E\u3059\u304B\uFF1F\n(\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A\u306B\u5143\u306E\u65E5\u4ED8\u304C\u53CD\u6620\u3055\u308C\u307E\u3059)",
-                    APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES) {
-                do_reassign_dates_from_body(0);
-            }
-            show_home();
-        } else {
-            MessageBoxW(g_app.hwnd, L"JSON \u306E\u8AAD\u307F\u8FBC\u307F\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", APP_TITLE, MB_OK | MB_ICONWARNING);
-        }
+        do_import_json_path(path);
     }
 }
 
@@ -7863,46 +9099,136 @@ static void ensure_help_project(void)
 /* -------------------------------------------------------------------------
  * Main Window Procedure
  * ------------------------------------------------------------------------- */
+static void apply_ui_language(void);
+
+static void show_ext_status_dialog(HWND owner)
+{
+    SendMessageW(g_app.hwnd, WM_COMMAND, IDM_EXT_STATUS, 0);
+    (void)owner;
+}
+
+static void open_settings_dialog(HWND hwnd)
+{
+    HopNoteSettings cfg;
+    const wchar_t *tnames[CS_THEME_COUNT];
+    int i, lang_changed, ext_changed;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.ui_lang             = g_app.ui_lang;
+    cfg.default_ext         = g_app.store.default_ext;
+    cfg.theme_id            = g_app.theme_id;
+    cfg.bevel_style         = g_app.bevel_style;
+    cfg.search_enter_create = g_app.search_enter_create;
+    cfg.tray_minimize       = g_app.tray_minimize;
+    cfg.show_tree           = g_app.show_tree;
+    cfg.show_right_sidebar  = g_app.show_right_sidebar;
+    wcsncpy(cfg.ext_editor, g_app.ext_editor, MAX_PATH * 2 - 1);
+    wcsncpy(cfg.ext_filer,  g_app.ext_filer,  MAX_PATH * 2 - 1);
+    wcsncpy(cfg.ext_viewer, g_app.ext_viewer, MAX_PATH * 2 - 1);
+    wcsncpy(cfg.susie_dir,  g_app.susie_dir,  MAX_PATH * 2 - 1);
+    wcsncpy(cfg.dll_dir,    g_app.dll_dir,    MAX_PATH * 2 - 1);
+    wcsncpy(cfg.hk_scrap,   g_app.hk_scrap,   31);
+    wcsncpy(cfg.hk_pad,     g_app.hk_pad,     31);
+    wcsncpy(cfg.hk_help,    g_app.hk_help,    31);
+    wcsncpy(cfg.hk_snip,    g_app.hk_snip,    31);
+
+    for (i = 0; i < CS_THEME_COUNT; i++)
+        tnames[i] = cs_theme_name(i);
+
+    if (!hopnote_show_settings_dialog(hwnd, &cfg, tnames, CS_THEME_COUNT, show_ext_status_dialog))
+        return;
+
+    lang_changed = (cfg.ui_lang != g_app.ui_lang);
+    ext_changed = (_wcsicmp(cfg.susie_dir, g_app.susie_dir) != 0 ||
+                   _wcsicmp(cfg.dll_dir, g_app.dll_dir) != 0);
+
+    g_app.ui_lang             = cfg.ui_lang;
+    g_app.store.default_ext   = cfg.default_ext;
+    g_app.theme_id            = cfg.theme_id;
+    g_app.bevel_style         = cfg.bevel_style;
+    g_app.search_enter_create = cfg.search_enter_create;
+    g_app.tray_minimize       = cfg.tray_minimize;
+    g_app.show_tree           = cfg.show_tree;
+    g_app.show_right_sidebar  = cfg.show_right_sidebar;
+    wcsncpy(g_app.ext_editor, cfg.ext_editor, MAX_PATH * 2 - 1); g_app.ext_editor[MAX_PATH * 2 - 1] = L'\0';
+    wcsncpy(g_app.ext_filer,  cfg.ext_filer,  MAX_PATH * 2 - 1); g_app.ext_filer[MAX_PATH * 2 - 1]  = L'\0';
+    wcsncpy(g_app.ext_viewer, cfg.ext_viewer, MAX_PATH * 2 - 1); g_app.ext_viewer[MAX_PATH * 2 - 1] = L'\0';
+    wcsncpy(g_app.susie_dir,  cfg.susie_dir,  MAX_PATH * 2 - 1); g_app.susie_dir[MAX_PATH * 2 - 1]  = L'\0';
+    wcsncpy(g_app.dll_dir,    cfg.dll_dir,    MAX_PATH * 2 - 1); g_app.dll_dir[MAX_PATH * 2 - 1]    = L'\0';
+    wcsncpy(g_app.hk_scrap,   cfg.hk_scrap,   31); g_app.hk_scrap[31] = L'\0';
+    wcsncpy(g_app.hk_pad,     cfg.hk_pad,     31); g_app.hk_pad[31]   = L'\0';
+    wcsncpy(g_app.hk_help,    cfg.hk_help,    31); g_app.hk_help[31]  = L'\0';
+    wcsncpy(g_app.hk_snip,    cfg.hk_snip,    31); g_app.hk_snip[31]  = L'\0';
+
+    cs_render_set_theme(&g_app.rctx, g_app.theme_id);
+    g_app.dark_mode = g_app.rctx.dark_mode;
+    update_theme_brushes();
+
+    if (ext_changed) {
+        wchar_t exe_dir[MAX_PATH * 2];
+        get_exe_dir(exe_dir, MAX_PATH * 2);
+        susie_init(exe_dir, g_app.susie_dir);
+        ext_search_init(exe_dir, g_app.dll_dir);
+    }
+
+    register_all_hotkeys(hwnd);
+    save_ini();
+    if (lang_changed)
+        apply_ui_language();
+    layout_controls();
+    update_toolbar_labels();
+    InvalidateRect(hwnd, NULL, TRUE);
+}
+
 static HMENU create_main_menubar(void)
 {
-    HMENU hBar  = CreateMenu();
-    HMENU hFile = CreatePopupMenu();
-    HMENU hEdit = CreatePopupMenu();
+    HMENU hBar   = CreateMenu();
+    HMENU hFile  = CreatePopupMenu();
+    HMENU hImp   = CreatePopupMenu();
+    HMENU hExp   = CreatePopupMenu();
+    HMENU hEdit  = CreatePopupMenu();
     HMENU hView  = CreatePopupMenu();
+    HMENU hHomeV = CreatePopupMenu();
+    HMENU hPageV = CreatePopupMenu();
     HMENU hTheme = CreatePopupMenu();
     HMENU hProj  = CreatePopupMenu();
-    HMENU hSet  = CreatePopupMenu();
-    HMENU hExt  = CreatePopupMenu();
-    HMENU hLang = CreatePopupMenu();
-    HMENU hHk   = CreatePopupMenu();
-    HMENU hHelp = CreatePopupMenu();
+    HMENU hDb    = CreatePopupMenu();
+    HMENU hMaint = CreatePopupMenu();
+    HMENU hSet   = CreatePopupMenu();
+    HMENU hHelp  = CreatePopupMenu();
 
+    /* File */
     AppendMenuW(hFile, MF_STRING, IDM_NEW_PAGE,       TR(L"\u65B0\u898F\u30DA\u30FC\u30B8(&N)\tCtrl+N", L"New Page(&N)\tCtrl+N"));
     AppendMenuW(hFile, MF_STRING, IDM_NEW_EXT_ED,     TR(L"\u65B0\u898F\u30DA\u30FC\u30B8\u3092\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u4F5C\u6210(&W)...\tCtrl+Shift+N", L"New Page in External Editor(&W)...\tCtrl+Shift+N"));
     AppendMenuW(hFile, MF_STRING, IDM_CLIP_SCRAP,     TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2(&C)\tCtrl+Alt+V", L"New Note from Clipboard(&C)\tCtrl+Alt+V"));
-    AppendMenuW(hFile, MF_STRING, IDM_CLIP_WATCH,     TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u81EA\u52D5\u76E3\u8996 (Ctrl+C \u3067\u81EA\u52D5\u53D6\u8FBC)", L"Auto-Watch Clipboard (Capture on Ctrl+C)"));
+    AppendMenuW(hFile, MF_STRING, IDM_CLIP_WATCH,     TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u81EA\u52D5\u76E3\u8996", L"Auto-Watch Clipboard"));
+    AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hFile, MF_STRING, IDM_OPEN_EXT_ED,    TR(L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F(&E)\tCtrl+E", L"Open in External Editor(&E)\tCtrl+E"));
     AppendMenuW(hFile, MF_STRING, IDM_DUPLICATE_PAGE, TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u8907\u88FD(&U)...", L"Duplicate Page(&U)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_MOVE_TO_PROJ,   TR(L"\u5225\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3078\u79FB\u52D5 (\u753B\u50CF\u3082\u79FB\u52D5)(&M)...", L"Move to Another Project(&M)..."));
+    AppendMenuW(hFile, MF_STRING, IDM_MOVE_TO_PROJ,   TR(L"\u5225\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3078\u79FB\u52D5(&M)...", L"Move to Another Project(&M)..."));
     AppendMenuW(hFile, MF_STRING, IDM_ATTACH_FILE,    TR(L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/)(&A)...", L"Attach File (assets/)(&A)..."));
     AppendMenuW(hFile, MF_STRING, IDM_DELETE_PAGE,    TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664(&D)", L"Delete Page(&D)"));
     AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_HTML,    TR(L"HTML \u66F8\u304D\u51FA\u3057 (Android/\u30D6\u30E9\u30A6\u30B6\u7528)(&H)...", L"Export HTML (Mobile/Browser)(&H)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_TEXTPACK,TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 TextPack (.textpack) \u3067\u66F8\u304D\u51FA\u3059(&P)...", L"Export Page as TextPack (.textpack)(&P)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_TEXTPACK,TR(L"TextPack (.textpack / .mdz) \u3092\u8AAD\u307F\u8FBC\u3080...", L"Import TextPack (.textpack / .mdz)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_JSON,    TR(L"Cosense JSON \u3092\u8AAD\u307F\u8FBC\u3080(&I)...", L"Import Cosense JSON(&I)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_CSV,     TR(L"CSV \u3092\u8AAD\u307F\u8FBC\u3080(&C)...", L"Import CSV(&C)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_EXPORT_JSON,    TR(L"Cosense JSON \u3092\u66F8\u304D\u51FA\u3059(&E)...", L"Export Cosense JSON(&E)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_OBSIDIAN,TR(L"Obsidian Vault \u30D5\u30A9\u30EB\u30C0\u3092\u8AAD\u307F\u8FBC\u3080(&V)...", L"Import Obsidian Vault Folder(&V)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_IMPORT_TEXT,    TR(L"Markdown / .sb / \u30C6\u30AD\u30B9\u30C8\u3092\u65B0\u898F\u30DA\u30FC\u30B8\u3068\u3057\u3066\u53D6\u308A\u8FBC\u3080(&T)...", L"Import Markdown / .sb / Text as New Page(&T)..."));
-    AppendMenuW(hFile, MF_STRING, IDM_INSERT_TEXT,    TR(L"\u73FE\u5728\u306E\u30DA\u30FC\u30B8\u672C\u6587\u3078\u30C6\u30AD\u30B9\u30C8\u3092\u633F\u5165(&M)...", L"Insert Text File into Current Page(&M)..."));
+    AppendMenuW(hImp,  MF_STRING, IDM_IMPORT_TEXT,    TR(L"Markdown / .sb / \u30C6\u30AD\u30B9\u30C8\u3092\u65B0\u898F\u53D6\u8FBC(&T)...", L"Markdown / .sb / Text as New Page(&T)..."));
+    AppendMenuW(hImp,  MF_STRING, IDM_INSERT_TEXT,    TR(L"\u73FE\u5728\u306E\u30DA\u30FC\u30B8\u672C\u6587\u3078\u30C6\u30AD\u30B9\u30C8\u633F\u5165(&M)...", L"Insert Text into Current Page(&M)..."));
+    AppendMenuW(hImp,  MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hImp,  MF_STRING, IDM_IMPORT_TEXTPACK,TR(L"TextPack (.textpack / .mdz)...", L"TextPack (.textpack / .mdz)..."));
+    AppendMenuW(hImp,  MF_STRING, IDM_IMPORT_JSON,    TR(L"Cosense JSON(&I)...", L"Cosense JSON(&I)..."));
+    AppendMenuW(hImp,  MF_STRING, IDM_IMPORT_CSV,     TR(L"CSV(&C)...", L"CSV(&C)..."));
+    AppendMenuW(hImp,  MF_STRING, IDM_IMPORT_OBSIDIAN,TR(L"Obsidian Vault \u30D5\u30A9\u30EB\u30C0(&V)...", L"Obsidian Vault Folder(&V)..."));
+    AppendMenuW(hFile, MF_POPUP,  (UINT_PTR)hImp,     TR(L"\u30A4\u30F3\u30DD\u30FC\u30C8(&I)", L"Import(&I)"));
+    AppendMenuW(hExp,  MF_STRING, IDM_EXPORT_PDF,     TR(L"PDF \u3067\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u4E38\u3054\u3068\u66F8\u304D\u51FA\u3059 (A4 / \u3057\u304A\u308A\u4ED8\u304D)(&D)...", L"Export Entire Project as PDF (A4 / Bookmarks)(&D)..."));
+    AppendMenuW(hExp,  MF_STRING, IDM_EXPORT_HTML,    TR(L"HTML \u66F8\u304D\u51FA\u3057 (Android/\u30D6\u30E9\u30A6\u30B6\u7528)(&H)...", L"Export HTML (Mobile/Browser)(&H)..."));
+    AppendMenuW(hExp,  MF_STRING, IDM_EXPORT_TEXTPACK,TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 TextPack \u3067\u66F8\u304D\u51FA\u3059(&P)...", L"Export Page as TextPack(&P)..."));
+    AppendMenuW(hExp,  MF_STRING, IDM_EXPORT_JSON,    TR(L"Cosense JSON \u3092\u66F8\u304D\u51FA\u3059(&E)...", L"Export Cosense JSON(&E)..."));
+    AppendMenuW(hFile, MF_POPUP,  (UINT_PTR)hExp,     TR(L"\u30A8\u30AF\u30B9\u30DD\u30FC\u30C8(&X)", L"Export(&X)"));
     AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hFile, MF_STRING, IDM_OPEN_FILER,     TR(L"\u30D5\u30A1\u30A4\u30E9\u30FC\u3067\u30ED\u30FC\u30AB\u30EB\u3092\u958B\u304F(&L)\tCtrl+Shift+O", L"Open in External Filer(&L)\tCtrl+Shift+O"));
-    AppendMenuW(hFile, MF_STRING, IDM_OPEN_FOLDER,    TR(L"notes \u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)", L"Open notes Folder(&O)"));
     AppendMenuW(hFile, MF_STRING, IDM_RELOAD,         TR(L"\u518D\u8AAD\u8FBC(&R)\tF5", L"Reload(&R)\tF5"));
     AppendMenuW(hFile, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hFile, MF_STRING, IDM_EXIT,           TR(L"\u7D42\u4E86(&X)\tAlt+F4", L"Exit(&X)\tAlt+F4"));
+    AppendMenuW(hFile, MF_STRING, IDM_EXIT,           TR(L"\u7D42\u4E86(&Q)\tAlt+F4", L"Exit(&Q)\tAlt+F4"));
 
+    /* Edit */
     AppendMenuW(hEdit, MF_STRING, IDM_EDIT_UNDO,      TR(L"\u5143\u306B\u623B\u3059(&U)\tCtrl+Z", L"Undo(&U)\tCtrl+Z"));
     AppendMenuW(hEdit, MF_STRING, IDM_EDIT_REDO,      TR(L"\u3084\u308A\u76F4\u3057(&R)\tCtrl+Y", L"Redo(&R)\tCtrl+Y"));
     AppendMenuW(hEdit, MF_SEPARATOR, 0, NULL);
@@ -7923,21 +9249,28 @@ static HMENU create_main_menubar(void)
     AppendMenuW(hEdit, MF_STRING, IDM_CONV_TO_MD,     TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 Markdown \u8A18\u6CD5\u3078\u5909\u63DB", L"Convert Page to Markdown Syntax"));
     AppendMenuW(hEdit, MF_STRING, IDM_CONV_TO_CS,     TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092 Cosense \u8A18\u6CD5\u3078\u5909\u63DB", L"Convert Page to Cosense Syntax"));
 
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOME,      TR(L"\u30DB\u30FC\u30E0 (\u30AB\u30FC\u30C9\u4E00\u89A7)(&H)\tEsc", L"Home (Card Grid)(&H)\tEsc"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOMELIST,  TR(L"\u30DB\u30FC\u30E0: \u30BF\u30A4\u30C8\u30EB\u4E00\u89A7\u8868\u793A(&I)", L"Home: Title List View(&I)"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_CALENDAR,  TR(L"\u30DB\u30FC\u30E0: \u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC\u8868\u793A(&K)", L"Home: Monthly Calendar View(&K)"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_TREE,      TR(L"\u30C4\u30EA\u30FC\u30DA\u30A4\u30F3\u3092\u8868\u793A(&L)\tCtrl+Shift+L", L"Show Tree Pane(&L)\tCtrl+Shift+L"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_RIGHTBAR,  TR(L"\u53F3\u30B5\u30A4\u30C9\u30D0\u30FC\u8868\u793A (\u30AB\u30EC\u30F3\u30C0\u30FC\uFF0B\u7E262\u30DB\u30C3\u30D7)(&R)", L"Show Right Sidebar (Calendar + 2-Hop)(&R)"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_HOWM,      TR(L"\u4E88\u5B9A\u30FBTODO (howm \u30EA\u30DE\u30A4\u30F3\u30C0)(&T)...\tCtrl+Shift+T", L"Schedules & TODO (howm)(&T)...\tCtrl+Shift+T"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_PAD,       TR(L"\u7D19\u675F\u4ED8\u7B8B (\u30D1\u30E9\u30D1\u30E9\u30E1\u30E2)(&P)...\tCtrl+Shift+P", L"Sticky Pad(&P)...\tCtrl+Shift+P"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_BACK,      TR(L"\u623B\u308B(&B)\tAlt+\u2190", L"Back(&B)\tAlt+\u2190"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_FWD,       TR(L"\u9032\u3080(&F)\tAlt+\u2192", L"Forward(&F)\tAlt+\u2192"));
-    AppendMenuW(hView, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_EDIT,      TR(L"1\u30DA\u30A4\u30F3 WYSIWYG (\u65E2\u5B9A)", L"1-Pane WYSIWYG Edit"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_READ,      TR(L"\u95B2\u89A7\u306E\u307F", L"Read View Only"));
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_SPLIT,     TR(L"2\u30DA\u30A4\u30F3\u5206\u5272 (\u7DE8\u96C6\uFF0B\u30D7\u30EC\u30D3\u30E5\u30FC)", L"2-Pane Split (Edit + Preview)"));
-    AppendMenuW(hView, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_PIN,       TR(L"\u30D4\u30F3\u7559\u3081(&P)", L"Pin Page(&P)"));
+    /* View */
+    AppendMenuW(hHomeV, MF_STRING, IDM_VIEW_HOME,     TR(L"\u30AB\u30FC\u30C9\u4E00\u89A7(&H)\tEsc", L"Card Grid(&H)\tEsc"));
+    AppendMenuW(hHomeV, MF_STRING, IDM_VIEW_HOMELIST, TR(L"\u30BF\u30A4\u30C8\u30EB\u4E00\u89A7(&I)", L"Title List(&I)"));
+    AppendMenuW(hHomeV, MF_STRING, IDM_VIEW_CALENDAR, TR(L"\u6708\u9593\u30AB\u30EC\u30F3\u30C0\u30FC(&K)", L"Monthly Calendar(&K)"));
+    AppendMenuW(hView,  MF_POPUP,  (UINT_PTR)hHomeV,  TR(L"\u30DB\u30FC\u30E0\u8868\u793A(&H)", L"Home View(&H)"));
+
+    AppendMenuW(hPageV, MF_STRING, IDM_VIEW_EDIT,     TR(L"1\u30DA\u30A4\u30F3 WYSIWYG (\u65E2\u5B9A)", L"1-Pane WYSIWYG Edit"));
+    AppendMenuW(hPageV, MF_STRING, IDM_VIEW_READ,     TR(L"\u95B2\u89A7\u306E\u307F", L"Read View Only"));
+    AppendMenuW(hPageV, MF_STRING, IDM_VIEW_SPLIT,    TR(L"2\u30DA\u30A4\u30F3\u5206\u5272 (\u7DE8\u96C6\uFF0B\u30D7\u30EC\u30D3\u30E5\u30FC)", L"2-Pane Split (Edit + Preview)"));
+    AppendMenuW(hView,  MF_POPUP,  (UINT_PTR)hPageV,  TR(L"\u30DA\u30FC\u30B8\u8868\u793A\u30EC\u30A4\u30A2\u30A6\u30C8(&M)", L"Page Layout(&M)"));
+    AppendMenuW(hView,  MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_TREE,     TR(L"\u30C4\u30EA\u30FC\u30DA\u30A4\u30F3\u3092\u8868\u793A(&L)\tCtrl+Shift+L", L"Show Tree Pane(&L)\tCtrl+Shift+L"));
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_RIGHTBAR, TR(L"\u53F3\u30B5\u30A4\u30C9\u30D0\u30FC\u8868\u793A (\u30AB\u30EC\u30F3\u30C0\u30FC\uFF0B2\u30DB\u30C3\u30D7)(&R)", L"Show Right Sidebar (Calendar + 2-Hop)(&R)"));
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_HOWM,     TR(L"\u4E88\u5B9A\u30FBTODO (howm)(&T)...\tCtrl+Shift+T", L"Schedules & TODO (howm)(&T)...\tCtrl+Shift+T"));
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_PAD,      TR(L"\u7D19\u675F\u4ED8\u7B8B(&P)...\tCtrl+Shift+P", L"Sticky Pad(&P)...\tCtrl+Shift+P"));
+    AppendMenuW(hView,  MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_BACK,      TR(L"\u623B\u308B(&B)\tAlt+\u2190", L"Back(&B)\tAlt+\u2190"));
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_FWD,       TR(L"\u9032\u3080(&F)\tAlt+\u2192", L"Forward(&F)\tAlt+\u2192"));
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_PREV_PAGE, TR(L"\u524D\u306E\u30DA\u30FC\u30B8\u3078\tCtrl+\u2191", L"Previous Page\tCtrl+\u2191"));
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_NEXT_PAGE, TR(L"\u6B21\u306E\u30DA\u30FC\u30B8\u3078\tCtrl+\u2193", L"Next Page\tCtrl+\u2193"));
+    AppendMenuW(hView,  MF_STRING, IDM_VIEW_PIN,       TR(L"\u30D4\u30F3\u7559\u3081(&I)", L"Pin Page(&I)"));
+    AppendMenuW(hView,  MF_SEPARATOR, 0, NULL);
     {
         int ti;
         for (ti = 0; ti < CS_THEME_COUNT; ti++) {
@@ -7945,58 +9278,37 @@ static HMENU create_main_menubar(void)
         }
         AppendMenuW(hView, MF_POPUP, (UINT_PTR)hTheme, TR(L"\u30C6\u30FC\u30DE(&T)", L"Theme(&T)"));
     }
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_BEVEL,     TR(L"90\u5E74\u4EE3 3D \u30D9\u30D9\u30EB\u8868\u793A(&3)", L"90s 3D Bevel Style(&3)"));
 
+    /* Project */
     AppendMenuW(hProj, MF_STRING, IDM_PROJ_NEW,       TR(L"\u65B0\u898F\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u4F5C\u6210(&N)...", L"New Project(&N)..."));
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_NEW_VAULT, TR(L"\u6697\u53F7\u5316\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u4F5C\u6210 (\u5E73\u6587\u306A\u3057)(&V)...", L"New Encrypted Vault Project(&V)..."));
+    AppendMenuW(hProj, MF_STRING, IDM_PROJ_NEW_VAULT, TR(L"\u6697\u53F7\u5316\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u4F5C\u6210 (&V)...", L"New Encrypted Vault Project(&V)..."));
     AppendMenuW(hProj, MF_STRING, IDM_PROJ_ADD,       TR(L"\u65E2\u5B58\u30D5\u30A9\u30EB\u30C0\u3092\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3068\u3057\u3066\u8FFD\u52A0(&A)...", L"Add Existing Folder as Project(&A)..."));
     AppendMenuW(hProj, MF_STRING, IDM_PROJ_REMOVE,    TR(L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u30EA\u30B9\u30C8\u304B\u3089\u5916\u3059(&R)", L"Remove Current Project from List(&R)"));
     AppendMenuW(hProj, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_REV, TR(L"\u5C65\u6B74\u30FB\u524A\u9664\u6E08\u307F\u30DA\u30FC\u30B8\u304B\u3089\u5FA9\u5143 (DB)(&H)...", L"Restore from History / Trash (DB)(&H)..."));
-    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_EXT, TR(L"\u5916\u90E8 DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u304B\u3089\u9078\u3093\u3067\u5FA9\u5143(&I)...", L"Restore from External DB Backup(&I)..."));
-    AppendMenuW(hProj, MF_STRING, IDM_DB_RESTORE_ALL, TR(L"DB \u304B\u3089\u5168\u30DA\u30FC\u30B8\u3092\u30D5\u30A9\u30EB\u30C0\u3078\u4E00\u62EC\u5FA9\u5143(&E)...", L"Restore All Pages from DB(&E)..."));
-    AppendMenuW(hProj, MF_STRING, IDM_DB_BACKUP,      TR(L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u30D5\u30A1\u30A4\u30EB\u3092\u4FDD\u5B58(&B)...", L"Save DB Backup File(&B)..."));
-    AppendMenuW(hProj, MF_STRING, IDM_EMPTY_TRASH,    TR(L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...", L"Empty Trash (Permanent Delete)..."));
-    AppendMenuW(hProj, MF_STRING, IDM_DB_COMPACT,     TR(L"DB \u3092\u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316 (\u30B4\u30DF\u7BB1\u5B8C\u5168\u6D88\u53BB)(&C)...", L"Compact DB (Purge Trash)(&C)..."));
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_REASSIGN_DATES,      TR(L"\u672C\u6587\u306E\u65E5\u4ED8\u304B\u3089\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066(&D)...", L"Reassign Dates from Note Body(&D)..."));
-    AppendMenuW(hProj, MF_STRING, IDM_PROJ_CLEAN_UNUSED_IMAGES, TR(L"\u672A\u4F7F\u7528\u306E\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092 Store \u304B\u3089\u524A\u9664(&G)...", L"Clean Unused Images from Store(&G)..."));
+    AppendMenuW(hDb,   MF_STRING, IDM_DB_RESTORE_REV, TR(L"\u5C65\u6B74\u30FB\u524A\u9664\u6E08\u307F\u30DA\u30FC\u30B8\u304B\u3089\u5FA9\u5143(&H)...", L"Restore from History / Trash(&H)..."));
+    AppendMenuW(hDb,   MF_STRING, IDM_DB_RESTORE_EXT, TR(L"\u5916\u90E8 DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u304B\u3089\u9078\u3093\u3067\u5FA9\u5143(&I)...", L"Restore from External DB Backup(&I)..."));
+    AppendMenuW(hDb,   MF_STRING, IDM_DB_RESTORE_ALL, TR(L"DB \u304B\u3089\u5168\u30DA\u30FC\u30B8\u3092\u4E00\u62EC\u5FA9\u5143(&E)...", L"Restore All Pages from DB(&E)..."));
+    AppendMenuW(hDb,   MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hDb,   MF_STRING, IDM_DB_BACKUP,      TR(L"DB \u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u30D5\u30A1\u30A4\u30EB\u3092\u4FDD\u5B58(&B)...", L"Save DB Backup File(&B)..."));
+    AppendMenuW(hProj, MF_POPUP,  (UINT_PTR)hDb,      TR(L"\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u30FB\u5FA9\u5143 (DB)(&B)", L"Backup & Restore (DB)(&B)"));
+    AppendMenuW(hMaint, MF_STRING, IDM_EMPTY_TRASH,   TR(L"\u30B4\u30DF\u7BB1\u3092\u7A7A\u306B\u3059\u308B (\u5B8C\u5168\u524A\u9664)...", L"Empty Trash (Permanent Delete)..."));
+    AppendMenuW(hMaint, MF_STRING, IDM_DB_COMPACT,    TR(L"DB \u3092\u6574\u7406\u30FB\u30B3\u30F3\u30D1\u30AF\u30C8\u5316(&C)...", L"Compact DB (Purge Trash)(&C)..."));
+    AppendMenuW(hMaint, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hMaint, MF_STRING, IDM_PROJ_REASSIGN_DATES,      TR(L"\u672C\u6587\u306E\u65E5\u4ED8\u304B\u3089\u65E5\u6642\u3092\u4E00\u62EC\u5272\u308A\u5F53\u3066(&D)...", L"Reassign Dates from Note Body(&D)..."));
+    AppendMenuW(hMaint, MF_STRING, IDM_PROJ_CLEAN_UNUSED_IMAGES, TR(L"\u672A\u4F7F\u7528\u306E\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u3092\u524A\u9664(&G)...", L"Clean Unused Images from Store(&G)..."));
+    AppendMenuW(hProj, MF_POPUP,  (UINT_PTR)hMaint,   TR(L"\u30E1\u30F3\u30C6\u30CA\u30F3\u30B9(&M)", L"Maintenance(&M)"));
     AppendMenuW(hProj, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hProj, MF_STRING, IDM_OPEN_FOLDER,    TR(L"\u73FE\u5728\u306E\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F(&O)", L"Open Current Project Folder(&O)"));
 
-    AppendMenuW(hLang, MF_STRING, IDM_LANG_JA, L"\u65E5\u672C\u8A9E (Japanese)");
-    AppendMenuW(hLang, MF_STRING, IDM_LANG_EN, L"English");
-    AppendMenuW(hSet,  MF_POPUP,  (UINT_PTR)hLang, TR(L"\u8A00\u8A9E / Language(&L)", L"Language / \u8A00\u8A9E(&L)"));
+    /* Settings */
+    AppendMenuW(hSet,  MF_STRING, IDM_SETTINGS_DLG,   TR(L"\u8A2D\u5B9A(&S)...\tCtrl+,", L"Settings(&S)...\tCtrl+,"));
     AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hExt,  MF_STRING, IDM_EXT_MD,      L".md (Markdown)");
-    AppendMenuW(hExt,  MF_STRING, IDM_EXT_SB,      L".sb (Scrapbox / Cosense)");
-    AppendMenuW(hExt,  MF_STRING, IDM_EXT_TXT,     TR(L".txt (\u30C6\u30AD\u30B9\u30C8)", L".txt (Plain Text)"));
-    AppendMenuW(hSet,  MF_POPUP,  (UINT_PTR)hExt,  TR(L"\u65B0\u898F\u30DA\u30FC\u30B8\u306E\u4FDD\u5B58\u5F62\u5F0F(&E)", L"Default File Format(&E)"));
-    AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_ED,     TR(L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3092\u6307\u5B9A...", L"Set External Editor..."));
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_ED,     TR(L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (\u65E2\u5B9A\u30A2\u30D7\u30EA)", L"Clear External Editor (Default App)"));
-    AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_FILER,  TR(L"\u5916\u90E8\u30D5\u30A1\u30A4\u30E9\u30FC\u3092\u6307\u5B9A...", L"Set External Filer..."));
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_FILER,  TR(L"\u5916\u90E8\u30D5\u30A1\u30A4\u30E9\u30FC\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (Explorer)", L"Clear External Filer (Explorer)"));
-    AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_EXT_VIEWER, TR(L"\u5916\u90E8\u753B\u50CF\u30D3\u30E5\u30FC\u30A2\u3092\u6307\u5B9A...", L"Set External Image Viewer..."));
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_EXT_VIEWER, TR(L"\u5916\u90E8\u753B\u50CF\u30D3\u30E5\u30FC\u30A2\u6307\u5B9A\u3092\u30AF\u30EA\u30A2 (\u65E2\u5B9A\u30A2\u30D7\u30EA)", L"Clear External Image Viewer (Default App)"));
-    AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_SUSIE_DIR,  TR(L"Susie \u30D7\u30E9\u30B0\u30A4\u30F3\u30D5\u30A9\u30EB\u30C0\u3092\u6307\u5B9A (*.sph)...", L"Set Susie Plugin Folder (*.sph)..."));
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_SUSIE_DIR,  TR(L"Susie \u30D7\u30E9\u30B0\u30A4\u30F3\u30D5\u30A9\u30EB\u30C0\u6307\u5B9A\u3092\u30AF\u30EA\u30A2", L"Clear Susie Plugin Folder"));
-    AppendMenuW(hSet,  MF_STRING, IDM_SET_DLL_DIR,    TR(L"\u5916\u90E8 DLL \u30D5\u30A9\u30EB\u30C0\u3092\u6307\u5B9A (onigmo / bregonig / migemo)...", L"Set External DLL Folder (onigmo / bregonig / migemo)..."));
-    AppendMenuW(hSet,  MF_STRING, IDM_CLR_DLL_DIR,    TR(L"\u5916\u90E8 DLL \u30D5\u30A9\u30EB\u30C0\u6307\u5B9A\u3092\u30AF\u30EA\u30A2", L"Clear External DLL Folder"));
-    AppendMenuW(hSet,  MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hHk,   MF_STRING, IDM_HK_SCRAP, TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u5373\u30B9\u30AF\u30E9\u30C3\u30D7...", L"Quick Clipboard Scrap..."));
-    AppendMenuW(hHk,   MF_STRING, IDM_HK_PAD,   TR(L"\u7D19\u675F\u4ED8\u7B8B...", L"Sticky Pad..."));
-    AppendMenuW(hHk,   MF_STRING, IDM_HK_HELP,  TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8...", L"Syntax Cheatsheet..."));
-    AppendMenuW(hHk,   MF_STRING, IDM_HK_SNIP,  TR(L"\u5B9A\u578B\u6587\u30B9\u30CB\u30DA\u30C3\u30C8\u767A\u884C...", L"Insert Snippet..."));
-    AppendMenuW(hSet,  MF_POPUP,  (UINT_PTR)hHk, TR(L"\u30B0\u30ED\u30FC\u30D0\u30EB\u30DB\u30C3\u30C8\u30AD\u30FC\u8A2D\u5B9A(&K)", L"Global Hotkeys(&K)"));
-    AppendMenuW(hSet,  MF_STRING, IDM_TRAY_MIN,       TR(L"\u00D7\u30DC\u30BF\u30F3\u3067\u30BF\u30B9\u30AF\u30C8\u30EC\u30A4\u306B\u683C\u7D0D", L"Minimize to Tray on Close"));
-    AppendMenuW(hSet,  MF_STRING, IDM_EXT_STATUS,     TR(L"\u62E1\u5F35\u30D7\u30E9\u30B0\u30A4\u30F3\u30FBDLL \u8AAD\u8FBC\u72B6\u614B\u3092\u78BA\u8A8D...", L"Check Loaded Plugins / DLLs..."));
+    AppendMenuW(hSet,  MF_STRING, IDM_EXT_STATUS,     TR(L"\u30D7\u30E9\u30B0\u30A4\u30F3\u30FBDLL \u8AAD\u8FBC\u72B6\u614B\u3092\u78BA\u8A8D...", L"Check Loaded Plugins / DLLs..."));
 
-    AppendMenuW(hHelp, MF_STRING, IDM_HELP_KEYS,      TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 (\u30E2\u30FC\u30C9\u30EC\u30B9)(&K)\tF1", L"Syntax Cheatsheet (Modeless)(&K)\tF1"));
-    AppendMenuW(hHelp, MF_STRING, IDM_HELP_HTML,      TR(L"\u8A73\u7D30\u30D8\u30EB\u30D7\u3092\u958B\u304F (help_ja.html)(&H)", L"Open Full Help (help_en.html)(&H)"));
-    AppendMenuW(hHelp, MF_STRING, IDM_HELP_OPEN_PROJ, TR(L"help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8 (\u30AC\u30A4\u30C9) \u3092\u958B\u304F(&P)", L"Open help Project (Guide)(&P)"));
+    /* Help */
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_KEYS,      TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8(&K)\tF1", L"Syntax Cheatsheet(&K)\tF1"));
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_HTML,      TR(L"\u8A73\u7D30\u30D8\u30EB\u30D7\u3092\u958B\u304F(&H)", L"Open Full Help(&H)"));
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_OPEN_PROJ, TR(L"help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u958B\u304F(&P)", L"Open help Project(&P)"));
     AppendMenuW(hHelp, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hHelp, MF_STRING, IDM_HELP_ABOUT,     TR(L"\u30D0\u30FC\u30B8\u30E7\u30F3\u60C5\u5831(&A)...", L"About HopNote(&A)..."));
 
@@ -8068,6 +9380,9 @@ static void refresh_localized_controls(void)
             if (g_app.h_read_btn[i]) SetWindowTextW(g_app.h_read_btn[i], rl[i]);
         }
     }
+    if (g_app.h_tools_btn) SetWindowTextW(g_app.h_tools_btn, TR(L"\u30C4\u30FC\u30EB\u25BE", L"Tools\u25BE"));
+    if (g_app.h_set_btn)   SetWindowTextW(g_app.h_set_btn,   TR(L"\u8A2D\u5B9A", L"Prefs"));
+    if (g_app.h_fmt_more)  SetWindowTextW(g_app.h_fmt_more,  TR(L"\u305D\u306E\u4ED6\u25BE", L"More\u25BE"));
 }
 
 static void rebuild_toolbar_tooltips(HWND hwnd)
@@ -8102,6 +9417,9 @@ static void rebuild_toolbar_tooltips(HWND hwnd)
     add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_pin,       TR(L"\u30D4\u30F3\u7559\u3081", L"Pin Page"));
     add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_theme,     TR(L"\u30C6\u30FC\u30DE\u5207\u66FF (\u30AF\u30EA\u30C3\u30AF\u3067\u6B21\u306E\u30C6\u30FC\u30DE)", L"Switch Theme (Click for next theme)"));
     add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_help_btn,  TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 [F1] (Shift+\u30AF\u30EA\u30C3\u30AF\u3067 help \u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u958B\u304F)", L"Syntax Cheatsheet [F1] (Shift+Click: Open help project)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_tools_btn, TR(L"\u30C4\u30FC\u30EB (\u4E88\u5B9A\u30FBTODO / \u4ED8\u7B8B / \u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9 / \u30D5\u30A1\u30A4\u30E9\u30FC / \u30C6\u30FC\u30DE / \u30D8\u30EB\u30D7)", L"Tools (TODO / Sticky Pad / Clipboard / Filer / Theme / Help)"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_set_btn,   TR(L"\u8A2D\u5B9A\u753B\u9762\u3092\u958B\u304F [Ctrl+,]", L"Open Settings [Ctrl+,]"));
+    add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt_more,  TR(L"\u305D\u306E\u4ED6\u306E\u66F8\u5F0F\u30FB\u30DA\u30FC\u30B8\u64CD\u4F5C (\u4E0B\u7DDA / \u884C\u79FB\u52D5 / \u672C\u6587\u633F\u5165 / \u6DFB\u4ED8 / \u30D8\u30EB\u30D7 / \u524A\u9664)", L"More Formatting & Page Actions (Underline / Move Line / Insert Text / Attach / Help / Delete)"));
 
     /* Formatting toolbar tooltips (all 22 buttons) */
     add_toolbar_tooltip(g_app.h_tt, hwnd, g_app.h_fmt[0],    TR(L"\u66F8\u5F0F\u30D0\u30FC\u306E\u633F\u5165\u8A18\u6CD5\u3092\u5207\u66FF (Markdown \u21D4 Cosense)", L"Toggle Insert Syntax (Markdown \u21D4 Cosense)"));
@@ -8190,6 +9508,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         g_app.h_pin   = CreateWindowW(L"BUTTON", L"\u2606", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_PIN, hi, NULL);
         g_app.h_theme = CreateWindowW(L"BUTTON", L"\u6697", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_THEME, hi, NULL);
         g_app.h_help_btn = CreateWindowW(L"BUTTON", L"?", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_HELP, hi, NULL);
+        g_app.h_tools_btn = CreateWindowW(L"BUTTON", TR(L"\u30C4\u30FC\u30EB\u25BE", L"Tools\u25BE"), WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_TOOLS, hi, NULL);
+        SendMessageW(g_app.h_tools_btn, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
+        g_app.h_set_btn   = CreateWindowW(L"BUTTON", TR(L"\u8A2D\u5B9A", L"Prefs"), WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)IDC_BTN_SETTINGS, hi, NULL);
+        SendMessageW(g_app.h_set_btn, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
         g_app.h_status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, hwnd, (HMENU)IDC_STATUS, hi, NULL);
 
         /* Load Win32 RichEdit (msftedit.dll -> riched20.dll -> fallback EDIT) */
@@ -8232,6 +9554,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                                                0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)(IDC_FMT_MODE + i), hi, NULL);
                 SendMessageW(g_app.h_fmt[i], WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
             }
+            g_app.h_fmt_more = CreateWindowW(L"BUTTON", TR(L"\u305D\u306E\u4ED6\u25BE", L"More\u25BE"), WS_CHILD | BS_OWNERDRAW,
+                                             0, 0, 0, 0, hwnd, (HMENU)IDC_FMT_MORE, hi, NULL);
+            SendMessageW(g_app.h_fmt_more, WM_SETFONT, (WPARAM)g_app.hfont_ui, TRUE);
             {
                 static const wchar_t *rlbls[READ_BTN_COUNT] = {
                     L"\u5916\u90E8\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F",
@@ -8627,6 +9952,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 open_page_by_index(g_app.hist[g_app.hist_pos], 0);
             }
             break;
+        case IDM_VIEW_PREV_PAGE:
+            navigate_adjacent_page(-1);
+            break;
+        case IDM_VIEW_NEXT_PAGE:
+            navigate_adjacent_page(1);
+            break;
         case IDC_BTN_NEW:
             if (GetKeyState(VK_SHIFT) & 0x8000) create_new_page_external_prompt();
             else create_new_page_prompt();
@@ -8667,6 +9998,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             g_app.tray_minimize = !g_app.tray_minimize;
             save_ini();
             update_toolbar_labels();
+            break;
+        case IDM_SEARCH_CREATE:
+            g_app.search_enter_create = !g_app.search_enter_create;
+            save_ini();
+            update_toolbar_labels();
+            break;
+        case IDC_BTN_SETTINGS:
+        case IDM_SETTINGS_DLG:
+            open_settings_dialog(hwnd);
             break;
         case IDM_TRAY_SHOW:
             ShowWindow(hwnd, SW_SHOW);
@@ -8989,6 +10329,49 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_TRAY_SNIP:
             show_snippets_popup(1);
             break;
+        case IDC_BTN_TOOLS: {
+            HMENU hm = CreatePopupMenu();
+            HMENU hTh = CreatePopupMenu();
+            RECT br;
+            int ti;
+            AppendMenuW(hm, MF_STRING, IDM_VIEW_HOWM,  TR(L"\u4E88\u5B9A\u30FBTODO (howm) (Ctrl+Shift+T)", L"Schedules & TODO (Ctrl+Shift+T)"));
+            AppendMenuW(hm, MF_STRING, IDM_VIEW_PAD,   TR(L"\u7D19\u675F\u4ED8\u7B8B (Ctrl+Shift+P)", L"Sticky Pad (Ctrl+Shift+P)"));
+            AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(hm, MF_STRING, IDM_CLIP_SCRAP, TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u304B\u3089\u65B0\u898F\u30E1\u30E2 (Ctrl+Alt+V)", L"New Note from Clipboard (Ctrl+Alt+V)"));
+            AppendMenuW(hm, MF_STRING | (g_app.clip_watch ? MF_CHECKED : 0),
+                        IDM_CLIP_WATCH, TR(L"\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u81EA\u52D5\u76E3\u8996", L"Auto-Watch Clipboard"));
+            AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(hm, MF_STRING, IDM_OPEN_FILER, TR(L"\u30D5\u30A1\u30A4\u30E9\u30FC\u3067\u958B\u304F (Ctrl+Shift+O)", L"Open in External Filer (Ctrl+Shift+O)"));
+            AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+            for (ti = 0; ti < CS_THEME_COUNT; ti++) {
+                AppendMenuW(hTh, MF_STRING | (g_app.theme_id == ti ? MF_CHECKED : 0),
+                            (UINT_PTR)(IDM_THEME_BASE + ti), cs_theme_name(ti));
+            }
+            AppendMenuW(hm, MF_POPUP, (UINT_PTR)hTh, TR(L"\u30C6\u30FC\u30DE\u5207\u66FF", L"Theme"));
+            AppendMenuW(hm, MF_STRING, IDM_SETTINGS_DLG, TR(L"\u8A2D\u5B9A... (Ctrl+,)", L"Settings... (Ctrl+,)"));
+            AppendMenuW(hm, MF_STRING, IDM_HELP_KEYS, TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 (F1)", L"Syntax Cheatsheet (F1)"));
+            GetWindowRect(g_app.h_tools_btn, &br);
+            TrackPopupMenu(hm, TPM_LEFTALIGN | TPM_TOPALIGN, br.left, br.bottom, 0, hwnd, NULL);
+            DestroyMenu(hm);
+            break;
+        }
+        case IDC_FMT_MORE: {
+            HMENU hm = CreatePopupMenu();
+            RECT br;
+            AppendMenuW(hm, MF_STRING, IDC_FMT_UNDER,      TR(L"\u4E0B\u7DDA ([_ text])", L"Underline ([_ text])"));
+            AppendMenuW(hm, MF_STRING, IDM_EDIT_LINE_UP,   TR(L"\u884C\u3092\u4E0A\u306B\u79FB\u52D5 (Alt+\u2191)", L"Move Line Up (Alt+\u2191)"));
+            AppendMenuW(hm, MF_STRING, IDM_EDIT_LINE_DOWN, TR(L"\u884C\u3092\u4E0B\u306B\u79FB\u52D5 (Alt+\u2193)", L"Move Line Down (Alt+\u2193)"));
+            AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(hm, MF_STRING, IDM_INSERT_TEXT,    TR(L"\u30C6\u30AD\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u304B\u3089\u672C\u6587\u3092\u633F\u5165...", L"Insert Text from File..."));
+            AppendMenuW(hm, MF_STRING, IDM_ATTACH_FILE,    TR(L"\u30D5\u30A1\u30A4\u30EB\u3092\u6DFB\u4ED8 (assets/)...", L"Attach File (assets/)..."));
+            AppendMenuW(hm, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(hm, MF_STRING, IDM_HELP_KEYS,      TR(L"\u8A18\u6CD5\u30C1\u30FC\u30C8\u30B7\u30FC\u30C8 (F1)", L"Syntax Cheatsheet (F1)"));
+            AppendMenuW(hm, MF_STRING, IDM_DELETE_PAGE,    TR(L"\u3053\u306E\u30DA\u30FC\u30B8\u3092\u524A\u9664", L"Delete This Page"));
+            GetWindowRect(g_app.h_fmt_more, &br);
+            TrackPopupMenu(hm, TPM_LEFTALIGN | TPM_TOPALIGN, br.left, br.bottom, 0, hwnd, NULL);
+            DestroyMenu(hm);
+            break;
+        }
         case IDC_BTN_HELP:
             if (GetKeyState(VK_SHIFT) & 0x8000)
                 SendMessageW(hwnd, WM_COMMAND, IDM_HELP_OPEN_PROJ, 0);
@@ -9080,6 +10463,47 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case IDM_EXPORT_JSON:
             do_export_json();
             break;
+        case IDM_EXPORT_PDF: {
+            OPENFILENAMEW ofn;
+            wchar_t path[MAX_PATH * 2] = L"";
+            const wchar_t *pname = (g_app.cur_proj >= 0 && g_app.cur_proj < g_app.proj_cnt)
+                                   ? g_app.projects[g_app.cur_proj].name : L"hopnote";
+            flush_current_page();
+            if (g_app.store.count <= 0) {
+                MessageBoxW(hwnd, TR(L"\u66F8\u304D\u51FA\u3059\u30DA\u30FC\u30B8\u304C\u3042\u308A\u307E\u305B\u3093\u3002", L"No pages to export."),
+                            APP_TITLE, MB_OK | MB_ICONINFORMATION);
+                break;
+            }
+            _snwprintf(path, MAX_PATH * 2 - 1, L"%ls.pdf", pname);
+            path[MAX_PATH * 2 - 1] = L'\0';
+            memset(&ofn, 0, sizeof(ofn));
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = L"PDF Document (*.pdf)\0*.pdf\0All Files (*.*)\0*.*\0";
+            ofn.lpstrFile = path;
+            ofn.nMaxFile = MAX_PATH * 2;
+            ofn.lpstrDefExt = L"pdf";
+            ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+            if (GetSaveFileNameW(&ofn)) {
+                HCURSOR old_cur = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+                int pages = hopnote_export_project_pdf(hwnd, &g_app.store, &g_app.rctx,
+                                                       pname, g_app.sort_mode, path, g_app.ui_lang);
+                SetCursor(old_cur);
+                if (pages > 0) {
+                    wchar_t msg[MAX_PATH * 2 + 128];
+                    _snwprintf(msg, MAX_PATH * 2 + 127,
+                               TR(L"PDF \u3092\u66F8\u304D\u51FA\u3057\u307E\u3057\u305F (%d \u30DA\u30FC\u30B8 / A4):\n%ls",
+                                  L"Exported PDF (%d pages / A4):\n%ls"),
+                               pages, path);
+                    msg[MAX_PATH * 2 + 127] = L'\0';
+                    MessageBoxW(hwnd, msg, APP_TITLE, MB_OK | MB_ICONINFORMATION);
+                } else {
+                    MessageBoxW(hwnd, TR(L"PDF \u306E\u66F8\u304D\u51FA\u3057\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002", L"Failed to export PDF."),
+                                APP_TITLE, MB_OK | MB_ICONERROR);
+                }
+            }
+            break;
+        }
         case IDM_EXPORT_HTML:
             do_export_html();
             break;
@@ -9190,10 +10614,72 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
     }
 
+    case WM_LBUTTONDOWN: {
+        int x = (short)LOWORD(lParam);
+        int y = (short)HIWORD(lParam);
+        POINT pt = { x, y };
+        if (!g_app.on_home && PtInRect(&g_app.rc_preview, pt)) {
+            int view_h = g_app.rc_preview.bottom - g_app.rc_preview.top;
+            int max_s = g_app.prev_content_h - view_h;
+            SetFocus(hwnd);
+            if (max_s > 0 && x >= g_app.rc_preview.right - 16) {
+                int track_h = view_h - 8;
+                double ratio = track_h > 0 ? (double)(y - (g_app.rc_preview.top + 4)) / (double)track_h : 0.0;
+                if (ratio < 0.0) ratio = 0.0;
+                if (ratio > 1.0) ratio = 1.0;
+                g_app.prev_scroll = (int)(ratio * (double)max_s);
+                g_app.prev_sb_drag = 1;
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, &g_app.rc_preview, FALSE);
+                return 0;
+            }
+        }
+        if (!g_app.on_home && PtInRect(&g_app.rc_hops, pt)) {
+            int view_h = g_app.rc_hops.bottom - g_app.rc_hops.top;
+            int max_s = g_app.hops_content_h - view_h;
+            if (max_s > 0 && x >= g_app.rc_hops.right - 16) {
+                int track_h = view_h - 8;
+                double ratio = track_h > 0 ? (double)(y - (g_app.rc_hops.top + 4)) / (double)track_h : 0.0;
+                if (ratio < 0.0) ratio = 0.0;
+                if (ratio > 1.0) ratio = 1.0;
+                g_app.hops_scroll = (int)(ratio * (double)max_s);
+                g_app.hops_sb_drag = 1;
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, &g_app.rc_hops, FALSE);
+                return 0;
+            }
+        }
+        return 0;
+    }
+
     case WM_MOUSEMOVE: {
         int x = (short)LOWORD(lParam);
         int y = (short)HIWORD(lParam);
         POINT pt = { x, y };
+        if (g_app.hops_sb_drag) {
+            int view_h = g_app.rc_hops.bottom - g_app.rc_hops.top;
+            int max_s = g_app.hops_content_h - view_h;
+            if (max_s > 0 && view_h > 8) {
+                double ratio = (double)(y - (g_app.rc_hops.top + 4)) / (double)(view_h - 8);
+                if (ratio < 0.0) ratio = 0.0;
+                if (ratio > 1.0) ratio = 1.0;
+                g_app.hops_scroll = (int)(ratio * (double)max_s);
+                InvalidateRect(hwnd, &g_app.rc_hops, FALSE);
+            }
+            return 0;
+        }
+        if (g_app.prev_sb_drag) {
+            int view_h = g_app.rc_preview.bottom - g_app.rc_preview.top;
+            int max_s = g_app.prev_content_h - view_h;
+            if (max_s > 0 && view_h > 8) {
+                double ratio = (double)(y - (g_app.rc_preview.top + 4)) / (double)(view_h - 8);
+                if (ratio < 0.0) ratio = 0.0;
+                if (ratio > 1.0) ratio = 1.0;
+                g_app.prev_scroll = (int)(ratio * (double)max_s);
+                InvalidateRect(hwnd, &g_app.rc_preview, FALSE);
+            }
+            return 0;
+        }
         if (g_app.on_home) {
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
             int kind = (hi >= 0) ? g_app.grid_hits.items[hi].kind : -1;
@@ -9271,6 +10757,17 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         int x = (short)LOWORD(lParam);
         int y = (short)HIWORD(lParam);
         POINT pt = { x, y };
+        if (g_app.hops_sb_drag) {
+            g_app.hops_sb_drag = 0;
+            ReleaseCapture();
+            InvalidateRect(hwnd, &g_app.rc_hops, FALSE);
+            return 0;
+        }
+        if (g_app.prev_sb_drag) {
+            g_app.prev_sb_drag = 0;
+            ReleaseCapture();
+            return 0;
+        }
         if (g_app.on_home) {
             int hi = cs_hit_test(&g_app.grid_hits, x, y);
             if (hi >= 0) {
@@ -9475,7 +10972,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_MOUSEWHEEL: {
         POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
         int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-        int step = (delta > 0) ? -48 : 48;
+        int step = (delta > 0) ? -72 : 72;
         ScreenToClient(hwnd, &pt);
         if (g_app.on_home) {
             if (g_app.home_list_mode == 2) {
@@ -9530,15 +11027,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 } else if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
                     do_import_obsidian_vault(fpath);
                 } else if (ext && _wcsicmp(ext, L".json") == 0) {
-                    int cnt = 0;
-                    int conv_md = (MessageBoxW(g_app.hwnd,
-                        L"Cosense \u8A18\u6CD5\u3092 Markdown \u8A18\u6CD5\u306B\u5909\u63DB\u3057\u3066\u53D6\u308A\u8FBC\u307F\u307E\u3059\u304B\uFF1F",
-                        APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES) ? 1 : 0;
-                    flush_current_page();
-                    if (cs_store_import_cosense_json(&g_app.store, fpath, &cnt, conv_md)) {
-                        db_cache_sync_store(&g_app.db, &g_app.store);
-                        show_home();
-                    }
+                    do_import_json_path(fpath);
                 } else if (ext && _wcsicmp(ext, L".csv") == 0) {
                     int cnt = 0;
                     flush_current_page();
@@ -9622,6 +11111,28 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (wParam == VK_ESCAPE && !g_app.on_home) {
             show_home();
             return 0;
+        }
+        /* Keyboard scrolling in preview / reading pane */
+        if (!g_app.on_home && (g_app.rc_preview.bottom > g_app.rc_preview.top)) {
+            int view_h = g_app.rc_preview.bottom - g_app.rc_preview.top;
+            int max_s = g_app.prev_content_h - view_h;
+            int ns = g_app.prev_scroll;
+            int handled = 0;
+            if (max_s < 0) max_s = 0;
+            if (wParam == VK_DOWN)       { ns += 56; handled = 1; }
+            else if (wParam == VK_UP)    { ns -= 56; handled = 1; }
+            else if (wParam == VK_NEXT)  { ns += (view_h > 60 ? view_h - 48 : 120); handled = 1; }
+            else if (wParam == VK_PRIOR) { ns -= (view_h > 60 ? view_h - 48 : 120); handled = 1; }
+            else if (wParam == VK_SPACE) { ns += (shift ? -(view_h > 60 ? view_h - 48 : 120) : (view_h > 60 ? view_h - 48 : 120)); handled = 1; }
+            else if (wParam == VK_HOME)  { ns = 0; handled = 1; }
+            else if (wParam == VK_END)   { ns = max_s; handled = 1; }
+            if (handled) {
+                if (ns < 0) ns = 0;
+                if (ns > max_s) ns = max_s;
+                g_app.prev_scroll = ns;
+                InvalidateRect(hwnd, &g_app.rc_preview, FALSE);
+                return 0;
+            }
         }
         break;
     }
@@ -9805,7 +11316,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
             cs_render_free(&g_app.rctx);
             if (g_app.hbr_edit_bg) DeleteObject(g_app.hbr_edit_bg);
             if (g_app.hbr_bar_bg)  DeleteObject(g_app.hbr_bar_bg);
-            if (g_app.hbr_pad_bg)  DeleteObject(g_app.hbr_pad_bg);
+            if (g_app.hbr_pad_bg)   DeleteObject(g_app.hbr_pad_bg);
+    if (g_app.hbr_pad_hdr)  DeleteObject(g_app.hbr_pad_hdr);
+    if (g_app.hbr_pad_body) DeleteObject(g_app.hbr_pad_body);
             if (g_app.hfont_ui)    DeleteObject(g_app.hfont_ui);
             CoUninitialize();
             return 0;
@@ -9916,6 +11429,47 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     }
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        /* Ctrl+, : Open unified Settings dialog */
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_OEM_COMMA &&
+            g_app.hwnd && IsWindowVisible(g_app.hwnd) &&
+            (GetKeyState(VK_CONTROL) & 0x8000) &&
+            !(GetKeyState(VK_SHIFT) & 0x8000) &&
+            !(GetKeyState(VK_MENU) & 0x8000) &&
+            GetAncestor(msg.hwnd, GA_ROOT) == g_app.hwnd) {
+            open_settings_dialog(g_app.hwnd);
+            continue;
+        }
+        /* Ctrl+Up / Ctrl+Down (and Ctrl+PgUp / Ctrl+PgDn): step to previous/next page in current list */
+        if (msg.message == WM_KEYDOWN && g_app.hwnd && IsWindowVisible(g_app.hwnd) &&
+            !g_app.ac_open &&
+            (msg.wParam == VK_UP || msg.wParam == VK_DOWN || msg.wParam == VK_PRIOR || msg.wParam == VK_NEXT) &&
+            (GetKeyState(VK_CONTROL) & 0x8000) &&
+            !(GetKeyState(VK_SHIFT) & 0x8000) &&
+            !(GetKeyState(VK_MENU) & 0x8000) &&
+            GetAncestor(msg.hwnd, GA_ROOT) == g_app.hwnd) {
+            navigate_adjacent_page((msg.wParam == VK_UP || msg.wParam == VK_PRIOR) ? -1 : 1);
+            continue;
+        }
+        /* Route WM_MOUSEWHEEL to the pane under the cursor even when focus is on tree/search */
+        if (msg.message == WM_MOUSEWHEEL) {
+            POINT pt = { (short)LOWORD(msg.lParam), (short)HIWORD(msg.lParam) };
+            HWND hw_at = WindowFromPoint(pt);
+            if (g_app.h_pad_wnd && IsWindowVisible(g_app.h_pad_wnd) && hw_at == g_app.h_pad_wnd && msg.hwnd != g_app.h_pad_wnd) {
+                SendMessageW(g_app.h_pad_wnd, WM_MOUSEWHEEL, msg.wParam, msg.lParam);
+                continue;
+            }
+            if (g_app.hwnd && IsWindowVisible(g_app.hwnd) && hw_at == g_app.hwnd) {
+                POINT cpt = pt;
+                ScreenToClient(g_app.hwnd, &cpt);
+                if ((g_app.on_home && PtInRect(&g_app.rc_grid, cpt)) ||
+                    (!g_app.on_home && (PtInRect(&g_app.rc_preview, cpt) ||
+                                        PtInRect(&g_app.rc_hops, cpt) ||
+                                        PtInRect(&g_app.rc_minical, cpt)))) {
+                    SendMessageW(g_app.hwnd, WM_MOUSEWHEEL, msg.wParam, msg.lParam);
+                    continue;
+                }
+            }
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -9932,6 +11486,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     cs_hit_free(&g_app.imgstrip_hits);
     cs_hit_free(&g_app.attstrip_hits);
     cs_hit_free(&g_app.hops_hits);
+    cs_hit_free(&g_app.pad_hits);
     cs_render_free(&g_app.rctx);
     ext_search_shutdown();
     susie_shutdown();
@@ -9939,7 +11494,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     cs_store_free(&g_app.store);
     if (g_app.hbr_edit_bg) DeleteObject(g_app.hbr_edit_bg);
     if (g_app.hbr_bar_bg)  DeleteObject(g_app.hbr_bar_bg);
-    if (g_app.hbr_pad_bg)  DeleteObject(g_app.hbr_pad_bg);
+    if (g_app.hbr_pad_bg)   DeleteObject(g_app.hbr_pad_bg);
+    if (g_app.hbr_pad_hdr)  DeleteObject(g_app.hbr_pad_hdr);
+    if (g_app.hbr_pad_body) DeleteObject(g_app.hbr_pad_body);
     if (g_app.hfont_ui)    DeleteObject(g_app.hfont_ui);
     if (g_app.hfont_edit)  DeleteObject(g_app.hfont_edit);
     if (g_app.h_riched_dll) FreeLibrary(g_app.h_riched_dll);

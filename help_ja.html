@@ -250,11 +250,11 @@
         <tr><th>機能</th><th>操作 / ホットキー</th><th>動作</th></tr>
         <tr><td>クリップボード即スクラップ</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd>（グローバル）</td><td>他アプリでコピーした内容をコピー元ウィンドウ名付きで新規メモ化</td></tr>
         <tr><td>クリップボード自動監視</td><td>ツールバーのクリップを <kbd>Shift</kbd>+クリック</td><td>ON の間は他アプリで <kbd>Ctrl</kbd>+<kbd>C</kbd> するだけで自動スクラップ</td></tr>
-        <tr><td>紙束付箋（パラパラメモ）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd></td><td>常に最前面の小窓付箋。<kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> でめくり、<kbd>Ctrl</kbd>+<kbd>Enter</kbd> で保存</td></tr>
+        <tr><td>紙束付箋（パラパラメモ）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd></td><td>本体と同じレンダリング表示対応のピン留め付箋。上部中央の画鋲で最前面切替、右上ボタンまたは本文ダブルクリックで編集 ⇔ 表示切替、ヘッダーダブルクリックでボタン非表示（貼り付け表示）。<kbd>Ctrl</kbd>+<kbd>F</kbd> で検索、並び順切替、右クリックで色・透過度・閉じる操作が可能</td></tr>
         <tr><td>定型文スニペット貼り付け</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd>（グローバル）</td><td><code>snippets/</code> の定型文を選んで他アプリにも即貼り付け（<code>{{date}}</code> 等を展開）</td></tr>
         <tr><td>記法チートシート</td><td><kbd>F1</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>H</kbd></td><td>モードレスの記法早見表を表示（他エディタ編集中も呼び出し可）</td></tr>
       </table>
-      <p>グローバルホットキーはメニュー「設定 → グローバルホットキー設定」または <code>hopnote.ini</code> で変更・無効化（<code>NONE</code>）できます。既定で <code>×</code> ボタンはタスクトレイへ格納します。</p>
+      <p>グローバルホットキーや外部ツール、表示設定は統合設定画面（<kbd>Ctrl</kbd>+<kbd>,</kbd> または「設定 → 設定...」）および <code>hopnote.ini</code> で一括変更できます。既定で <code>×</code> ボタンはタスクトレイへ格納します。</p>
     </section>
 
     <section id="sec-media">
@@ -292,6 +292,7 @@
         <tr><td>TextPack (<code>.textpack</code> / <code>.mdz</code>)</td><td>本文と画像・添付を TextBundle v2 準拠の単一ファイルに書き出し／ドラッグ＆ドロップ取り込み</td></tr>
         <tr><td>Cosense JSON</td><td>公式エクスポート JSON（<code>pages[].title</code> / <code>lines</code>）の読み込み・書き出し</td></tr>
         <tr><td>CSV 一括インポート</td><td>UTF-8 / UTF-16 / Shift_JIS 自動判別、ヘッダあり・なし自動認識、タイムスタンプ維持、重複タイトル自動連番</td></tr>
+        <tr><td>プロジェクト丸ごと PDF 書き出し (A4)</td><td>現在の並び順で全ページを A4 印刷レイアウトで直接 <code>.pdf</code> 出力。先頭に印刷用目次を付け、PDF 左ペインのしおり（アウトライン）にピン留め・<code>/</code> 階層ツリー・月別グループを再現</td></tr>
         <tr><td>単一 HTML 書き出し (Android / ブラウザ)</td><td>全ページ・検索・2 ホップリンク・画像埋め込み・編集機能入りの 1 枚 HTML を出力。端末側で編集後に JSON 書き出しして PC へ取り戻し可能</td></tr>
       </table>
     </section>
@@ -301,7 +302,9 @@
       <h3>主なショートカットキー</h3>
       <table>
         <tr><th>キー</th><th>動作</th></tr>
-        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>/</kbd></td><td>検索欄へフォーカス（<kbd>Enter</kbd> で開く／新規作成）</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>/</kbd></td><td>検索欄へフォーカス（一致なし時に <kbd>Enter</kbd> で新規作成するかは設定で切替可）</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd>（<kbd>Ctrl</kbd>+<kbd>PgUp</kbd>/<kbd>PgDn</kbd>）</td><td>現在の一覧順で前 / 次のページへ移動</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>統合設定画面を開く</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>全文 Grep ウィンドウを開く</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td><td>左ツリーペイン表示切替</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd></td><td>新規ページ作成 / 外部エディタで新規作成</td></tr>

@@ -250,11 +250,11 @@
         <tr><th>Feature</th><th>Trigger / Hotkey</th><th>Behavior</th></tr>
         <tr><td>Quick Clipboard Scrap</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd> (Global)</td><td>Creates a new note from clipboard contents along with the source window title</td></tr>
         <tr><td>Clipboard Auto-Watch</td><td><kbd>Shift</kbd>+Click clip button</td><td>Automatically scraps every <kbd>Ctrl</kbd>+<kbd>C</kbd> while enabled</td></tr>
-        <tr><td>Desktop Sticky Pad</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd></td><td>Always-on-top flip pad. Flip with <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd>, save into project with <kbd>Ctrl</kbd>+<kbd>Enter</kbd></td></tr>
+        <tr><td>Desktop Sticky Pad</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd></td><td>Pushpin sticky note with full HopNote rendering. Click top pushpin to toggle always-on-top, double-click body or click top-right icon to toggle Edit / View, double-click header for minimal pinned view. Supports <kbd>Ctrl</kbd>+<kbd>F</kbd> search, sort order, and right-click menu (color / opacity / close)</td></tr>
         <tr><td>Snippet Picker</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> (Global)</td><td>Pick and paste templates from <code>snippets/</code> into any app (expands <code>{{date}}</code>, etc.)</td></tr>
         <tr><td>Syntax Cheatsheet</td><td><kbd>F1</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>H</kbd></td><td>Toggle modeless cheatsheet (works globally while editing in external editors)</td></tr>
       </table>
-      <p>Global hotkeys can be customized or disabled (<code>NONE</code>) via Settings &rarr; Global Hotkeys or <code>hopnote.ini</code>. By default, closing the window minimizes HopNote to the system tray.</p>
+      <p>Global hotkeys, external tools, and general preferences can be configured together in Settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>) or <code>hopnote.ini</code>. By default, closing the window minimizes HopNote to the system tray.</p>
     </section>
 
     <section id="sec-media">
@@ -292,6 +292,7 @@
         <tr><td>TextPack (<code>.textpack</code> / <code>.mdz</code>)</td><td>Export and drag-and-drop import notes with images/attachments in TextBundle v2 format</td></tr>
         <tr><td>Cosense JSON</td><td>Import and export official Cosense JSON (<code>pages[].title</code> / <code>lines</code>)</td></tr>
         <tr><td>CSV Bulk Import</td><td>Auto-detects UTF-8 / UTF-16 / Shift_JIS, header or headerless layouts, preserves timestamps, and avoids overwriting duplicate titles</td></tr>
+        <tr><td>Project PDF Export (A4)</td><td>Exports the entire project directly to a multi-page A4 <code>.pdf</code> with a printable Table of Contents and PDF left-pane Outlines mirroring Pinned, <code>/</code> folder hierarchy, and monthly groups</td></tr>
         <tr><td>Single-File HTML (Mobile / Browser)</td><td>Exports all notes, search, 2-hop links, embedded images, and offline editing into one HTML file; export JSON back to PC to merge changes</td></tr>
       </table>
     </section>
@@ -301,7 +302,9 @@
       <h3>Main Keyboard Shortcuts</h3>
       <table>
         <tr><th>Shortcut</th><th>Action</th></tr>
-        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>/</kbd></td><td>Focus search bar (<kbd>Enter</kbd> opens or creates note)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>/</kbd></td><td>Focus search bar (creating a new note on <kbd>Enter</kbd> when no match is configurable in Settings)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd> (<kbd>Ctrl</kbd>+<kbd>PgUp</kbd>/<kbd>PgDn</kbd>)</td><td>Step to previous / next note in current list order</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>Open unified Settings dialog</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>Open Full-Text Grep window</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td><td>Toggle left tree pane</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd></td><td>New note / New note directly in external editor</td></tr>

@@ -2004,7 +2004,41 @@ int cs_render_preview(
         else break;
     }
 
-    return (y + scroll_y - area->top) + pad;
+    {
+        int content_h = (y + scroll_y - area->top) + pad;
+        int view_h = area->bottom - area->top;
+        if (content_h > view_h && view_h > 24) {
+            int track_x0 = area->right - 10;
+            int track_x1 = area->right - 2;
+            int track_y0 = area->top + 4;
+            int track_y1 = area->bottom - 4;
+            int track_h  = track_y1 - track_y0;
+            int thumb_h  = (int)((double)view_h * (double)track_h / (double)content_h);
+            int max_s    = content_h - view_h;
+            int thumb_y;
+            HBRUSH br_tr, br_th;
+            HPEN pn_null;
+            HGDIOBJ old_b, old_p;
+
+            if (thumb_h < 28) thumb_h = 28;
+            if (thumb_h > track_h) thumb_h = track_h;
+            thumb_y = track_y0 + (max_s > 0 ? (int)((double)scroll_y * (double)(track_h - thumb_h) / (double)max_s) : 0);
+
+            pn_null = (HPEN)GetStockObject(NULL_PEN);
+            br_tr = CreateSolidBrush(th->panel_bg);
+            br_th = CreateSolidBrush(th->border);
+            old_p = SelectObject(hdc, pn_null);
+            old_b = SelectObject(hdc, br_tr);
+            RoundRect(hdc, track_x0, track_y0, track_x1 + 1, track_y1 + 1, 6, 6);
+            SelectObject(hdc, br_th);
+            RoundRect(hdc, track_x0 + 1, thumb_y, track_x1, thumb_y + thumb_h + 1, 6, 6);
+            SelectObject(hdc, old_b);
+            SelectObject(hdc, old_p);
+            DeleteObject(br_tr);
+            DeleteObject(br_th);
+        }
+        return content_h;
+    }
 }
 
 /* -------------------------------------------------------------------------
